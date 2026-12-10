@@ -1,3 +1,7 @@
+if not game:IsLoaded() then game.Loaded:Wait() end
+local Players = game:GetService("Players")
+local player = Players.LocalPlayer or Players.PlayerAdded:Wait()
+
 pcall(function()
 	if getgenv().Knxy_Unload then getgenv().Knxy_Unload() end
 end)
@@ -13,7 +17,6 @@ getgenv().mvsd_loaded = nil
 
 local function loadWindUI()
 	local urls = {
-		-- FIX: release build first (raw source path is unreliable / often 404s)
 		"https://github.com/Footagesus/WindUI/releases/latest/download/main.lua",
 		"https://raw.githubusercontent.com/Footagesus/WindUI/main/source/main.lua",
 	}
@@ -60,7 +63,7 @@ end
 
 getgenv().mvsd_loaded = true
 
-local Players = game:GetService("Players")
+local HttpService = game:GetService("HttpService")
 local RS = game:GetService("ReplicatedStorage")
 local CS = game:GetService("CollectionService")
 local TweenService = game:GetService("TweenService")
@@ -68,9 +71,8 @@ local Debris = game:GetService("Debris")
 local Lighting = game:GetService("Lighting")
 local UIS = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
-local plr = Players.LocalPlayer
+local plr = player
 
--- generation guard: lets a re-exec kill every loop/signal from the old run
 local ALIVE = true
 local CONNS = {}
 local function track(conn)
@@ -78,22 +80,19 @@ local function track(conn)
 	return conn
 end
 
-local autoKill = false
+local autoKill = true
 local autoEquipEnabled = true
 local autoShot = false
 local wallCheck = true
 local shotTeamCheck = true
-local waitRoundStart = true -- MVSD freezes you ~5s before the duel is live
+local waitRoundStart = true
 local killAura = false
 local AURA_RANGE = 60
 local BALAS_POR_ENEMIGO = 1
 
--- Auto Kill is ONE toggle. Shot pacing is read from the round you are in,
--- so it always fits the match and there is nothing to pick by hand.
-local KILL_DELAYS = { [1] = 0, [2] = 0.1, [3] = 0.2, [4] = 0.35 }
-local DEFAULT_KILL_DELAY = 0.1
+local KILL_DELAYS = { [1] = 0.05, [2] = 0.05, [3] = 0.09, [4] = 0.21 }
+local DEFAULT_KILL_DELAY = 0.05
 
--- "1v1" / "2v2" / "Match: 3v3" / "4" -> 1..4. Anything unusable returns nil.
 local function matchSize(raw)
 	if raw == nil or raw == false then return nil end
 	local s = tostring(raw)
@@ -106,8 +105,6 @@ local function matchSize(raw)
 	return nil
 end
 
--- Fallback when the Match attribute isn't a readable size: count the players
--- sharing my Match (1 enemy = 1v1, 2 = 2v2, ...).
 local function enemiesInMatch()
 	local m = plr:GetAttribute("Match")
 	if m == nil or m == false or m == "" then return nil end
@@ -124,7 +121,6 @@ local function killDelay()
 	return KILL_DELAYS[math.clamp(size, 1, 4)] or DEFAULT_KILL_DELAY
 end
 
--- Auto Shot is independent from Auto Kill and paces itself.
 local autoShotDelay = 0.1
 
 local killKeyEnabled = false
@@ -149,11 +145,6 @@ local infJump = false
 local noclip = false
 local noclipSaved = {}
 
-local gunNoCooldown = false
-local knifeNoCooldown = false
-local dashNoCooldown = false
-
--- FIX: remember the real lighting so turning Fullbright off restores it
 local fbOriginal = {
 	Brightness = Lighting.Brightness,
 	ClockTime = Lighting.ClockTime,
@@ -180,8 +171,6 @@ local function applyFullbright(on)
 end
 applyFullbright(true)
 
--- FIX: noclip used to switch parts off and never switch them back on,
--- so turning Noclip off left the character falling through the floor.
 local function applyNoclip()
 	local c = plr.Character
 	if not c then return end
@@ -216,7 +205,6 @@ local espTeamCheck = true
 local espMatchCheck = true
 local inMatch = false
 
--- FIX: WaitForChild without a timeout can hang the whole script forever
 local Trading = RS:FindFirstChild("Trading") or RS:WaitForChild("Trading", 10)
 local SendRemote = Trading and Trading:WaitForChild("SendRequest", 10)
 local AcceptRemote = Trading and Trading:WaitForChild("AcceptRequest", 10)
@@ -231,10 +219,6 @@ local autoAcceptReq = false
 local tradeRunning = false
 local tradedPlayers = {}
 local TRADE_TIMEOUT = 90
-
-local autoExecDelay = 3
-local SCRIPT_SOURCE = ""
-pcall(function() SCRIPT_SOURCE = getgenv().mvsd_source or "" end)
 
 local totalBalas = 0
 local ultimoKill = 0
@@ -418,7 +402,6 @@ local function getRemote()
 	return r:FindFirstChild("ShootGun")
 end
 
--- ===== AUTO EQUIP (rewritten) =====
 local GUN_NAME_HINTS = { "gun", "pistol", "smg", "rifle", "shotgun", "sniper", "revolver", "uzi", "deagle", "dmr", "lmg" }
 
 local function isGunTool(t)
@@ -449,8 +432,6 @@ local function findGunInBackpack()
 	return nil
 end
 
--- Waits for the backpack to replicate, equips, verifies the tool actually
--- moved into the character, and retries. Returns the held Tool or nil.
 local function autoEquipGun(timeout)
 	timeout = timeout or 2
 
@@ -461,7 +442,6 @@ local function autoEquipGun(timeout)
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	if not (char and hum and hum.Health > 0) then return nil end
 
-	-- wait until a gun tool actually exists in the backpack
 	local t0 = os.clock()
 	local tool
 	repeat
@@ -478,7 +458,6 @@ local function autoEquipGun(timeout)
 	for _ = 1, 3 do
 		pcall(function() hum:EquipTool(tool) end)
 
-		-- verify: tool must end up parented to the character
 		local w = os.clock()
 		repeat
 			held = getHeldGun()
@@ -487,7 +466,6 @@ local function autoEquipGun(timeout)
 			task.wait(0.05)
 		until os.clock() - w >= 0.5
 
-		-- tool may have been consumed/renamed on equip; look again
 		held = getHeldGun()
 		if held then return held end
 		tool = findGunInBackpack() or tool
@@ -496,37 +474,13 @@ local function autoEquipGun(timeout)
 
 	return getHeldGun()
 end
--- ===== END AUTO EQUIP =====
 
-local function getGunCooldown(tool)
-	if not tool then return 0 end
-	local best = 0
-	for _, d in ipairs(tool:GetDescendants()) do
-		if (d:IsA("NumberValue") or d:IsA("IntValue")) and isCooldownName(d.Name) then
-			local v = tonumber(d.Value)
-			if v and v > best then best = v end
-		end
-	end
-	pcall(function()
-		for k, v in pairs(tool:GetAttributes()) do
-			if isCooldownName(k) and type(v) == "number" and v > best then
-				best = v
-			end
-		end
-	end)
-	return best
-end
-
--- FIX: nil Team (no teams in the game) made everyone look like a teammate,
--- which silently disabled kill / ESP / auto shot. Only real matches count.
 local function isTeammate(p)
 	local a = p and p.Team
 	local b = plr.Team
 	return a ~= nil and b ~= nil and a == b
 end
 
--- MVSD anchors HumanoidRootPart during the pre-round freeze (~5s). Bullets
--- fired then are wasted, so Auto Kill waits for the root to be unanchored.
 local function roundIsLive(root)
 	if not waitRoundStart then return true end
 	return root ~= nil and not root.Anchored
@@ -598,7 +552,6 @@ local function dispararEnemigo(enemigo, rem, gun, origin, delay)
 			totalBalas = totalBalas + 1
 			ultimoKill = ultimoKill + 1
 		end
-		-- pace only the bullets inside a burst; 1v1 mode uses 0
 		if step > 0 then task.wait(step) end
 	end
 end
@@ -617,7 +570,7 @@ local function killAll(maxDist)
 
 	local gun = getHeldGun()
 	if not gun and autoEquipEnabled then
-		gun = autoEquipGun() -- FIX: waits/retries, no fixed delay
+		gun = autoEquipGun()
 	end
 	if not gun then return false end
 
@@ -638,7 +591,6 @@ local function killAll(maxDist)
 	end)
 
 	ultimoKill = 0
-	-- FIX: pacing comes from the live match, so there is no mode to mismatch.
 	local step = killDelay()
 
 	for _, en in ipairs(e) do
@@ -651,12 +603,10 @@ local function killAll(maxDist)
 		local h = en.Character and en.Character:FindFirstChildOfClass("Humanoid")
 		if h and h.Health > 0 then
 			dispararEnemigo(en, rem, gun, origin, step)
-			-- mode pacing: 1v1 = 0, 2v2 = 0.1, 3v3 = 0.2, 4v4 = 0.35
 			if step > 0 then task.wait(step) end
 		end
 	end
 
-	-- FIX: don't count a sweep that never fired (all enemies already dead)
 	if ultimoKill > 0 then
 		kills = kills + 1
 	end
@@ -669,7 +619,6 @@ local function autoShotStep()
 	if not plr:GetAttribute("Match") then return nil end
 
 	local gun = getHeldGun()
-	-- FIX: auto shot used to stall forever if the gun wasn't equipped
 	if not gun and autoEquipEnabled then
 		gun = autoEquipGun(0.5)
 	end
@@ -707,7 +656,7 @@ local function autoShotStep()
 					end
 					rem:FireServer(origin, hp.Position, hp, hp.Position)
 					totalBalas = totalBalas + 1
-					return autoShotDelay -- independent from Auto Kill modes
+					return autoShotDelay
 				end
 			end
 		end
@@ -748,9 +697,6 @@ local function killNearest()
 	end
 end
 
--- FIX: no more "match session" that killed on its own. The old one armed
--- itself on match start regardless of the toggle, so round 1 always wiped the
--- lobby. Now Auto Kill (and Kill Aura) are the only things that fire.
 local function matchLive()
 	local m = plr:GetAttribute("Match")
 	return m ~= nil and m ~= false and m ~= ""
@@ -764,8 +710,22 @@ local function releaseGun()
 	if not autoKill and not killAura then unequipGun() end
 end
 
--- one driver, reads the toggles every tick.
--- Per-mode pacing lives in killAll/dispararEnemigo; the driver loops at once.
+-- ===================== CONFIG REGISTRY =====================
+local CFG = {}
+local CFG_ORDER = {}
+
+local function reg(key, apply, el, defaultValue)
+	CFG[key] = { apply = apply, el = el, value = defaultValue }
+	table.insert(CFG_ORDER, key)
+end
+
+local function setCfg(key, value)
+	local e = CFG[key]
+	if not e then return end
+	e.value = value
+	pcall(e.apply, value)
+end
+
 task.spawn(function()
 	while ALIVE do
 		local busy = false
@@ -783,7 +743,6 @@ task.spawn(function()
 	end
 end)
 
--- match start only pre-equips the gun; it never kills by itself
 track(plr:GetAttributeChangedSignal("Match"):Connect(function()
 	if matchLive() then
 		task.spawn(prepGun)
@@ -817,8 +776,6 @@ local function setHitbox(hrp, size, color)
 	end
 end
 
--- FIX: only reset a root part we actually expanded, instead of stomping
--- Size/Transparency/CanCollide on every player who was never touched.
 local function clearHitbox(hrp)
 	if not hrp then return end
 	local b = hrp:FindFirstChild("hit_box")
@@ -1129,7 +1086,6 @@ local function handleIncoming(sender)
 	if sender == plr then return end
 
 	if tradeRunning then
-		-- FIX: DeclineTrade needs the sender, otherwise the server can't match it
 		pcall(function()
 			if DeclineRemote then DeclineRemote:FireServer(sender) end
 		end)
@@ -1145,7 +1101,6 @@ local function handleIncoming(sender)
 				AcceptRemote:FireServer(sender)
 			end
 		end)
-		-- FIX: a failed accept used to leave trading locked for 90s
 		if not ok then unlock() end
 	end
 end
@@ -1212,70 +1167,74 @@ local function sweepAllTrades()
 end
 
 local function serverHopMostPlayers()
-	task.spawn(function()
-		local TeleportService = game:GetService("TeleportService")
+	local TeleportService = game:GetService("TeleportService")
 
-		local req = (syn and syn.request) or (http and http.request)
-			or http_request or request
+	local req = (syn and syn.request) or (http and http.request)
+		or http_request or request
 
-		if not req then return end
+	if not req then
+		pcall(function() TeleportService:Teleport(game.PlaceId, plr) end)
+		return false
+	end
 
-		local placeId = game.PlaceId
-		local servers, seen, cursor = {}, {}, ""
+	local placeId = game.PlaceId
+	local servers, seen, cursor = {}, {}, ""
 
-		repeat
-			local ok, res = pcall(function()
-				return req({
-					Url = ("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Desc&limit=100%s")
-						:format(placeId, cursor ~= "" and ("&cursor=" .. cursor) or ""),
-					Method = "GET",
-					Headers = { ["Accept"] = "application/json" },
-				})
-			end)
-			if not ok or not res then break end
+	repeat
+		local ok, res = pcall(function()
+			return req({
+				Url = ("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Desc&limit=100%s")
+					:format(placeId, cursor ~= "" and ("&cursor=" .. cursor) or ""),
+				Method = "GET",
+				Headers = { ["Accept"] = "application/json" },
+			})
+		end)
+		if not ok or not res then break end
 
-			local body = res.Body or res
-			local data
-			if type(body) == "string" then
-				local okD, decoded = pcall(function()
-					return game:GetService("HttpService"):JSONDecode(body)
-				end)
-				if okD then data = decoded end
-			else
-				data = body
-			end
-
-			if data and data.data then
-				for _, s in ipairs(data.data) do
-					if s.id and not seen[s.id] and s.playing and s.maxPlayers and s.playing < s.maxPlayers then
-						seen[s.id] = true
-						table.insert(servers, s)
-					end
-				end
-				cursor = data.nextPageCursor or ""
-			else
-				cursor = ""
-			end
-		until cursor == ""
-
-		if #servers == 0 then return end
-
-		table.sort(servers, function(a, b) return a.playing > b.playing end)
-
-		local target = nil
-		for _, s in ipairs(servers) do
-			if s.id ~= game.JobId then
-				target = s
-				break
-			end
+		local body = res.Body or res
+		local data
+		if type(body) == "string" then
+			local okD, decoded = pcall(function() return HttpService:JSONDecode(body) end)
+			if okD then data = decoded end
+		else
+			data = body
 		end
 
-		if not target then return end
+		if data and data.data then
+			for _, s in ipairs(data.data) do
+				if s.id and not seen[s.id] and s.playing and s.maxPlayers and s.playing < s.maxPlayers then
+					seen[s.id] = true
+					table.insert(servers, s)
+				end
+			end
+			cursor = data.nextPageCursor or ""
+		else
+			cursor = ""
+		end
+	until cursor == ""
 
-		pcall(function()
-			TeleportService:TeleportToPlaceInstance(placeId, target.id, plr)
-		end)
-	end)
+	if #servers == 0 then
+		pcall(function() TeleportService:Teleport(placeId, plr) end)
+		return false
+	end
+
+	table.sort(servers, function(a, b) return a.playing > b.playing end)
+
+	local target = nil
+	for _, s in ipairs(servers) do
+		if s.id ~= game.JobId then
+			target = s
+			break
+		end
+	end
+
+	if not target then
+		pcall(function() TeleportService:Teleport(placeId, plr) end)
+		return false
+	end
+
+	pcall(function() TeleportService:TeleportToPlaceInstance(placeId, target.id, plr) end)
+	return true
 end
 
 local function useBooster(code)
@@ -1294,44 +1253,613 @@ local function useBooster(code)
 	end)
 end
 
+-- ===================== AUTO QUEUE =====================
+local queueOn = true
+local queueNoclip = true
+local queueTeleport = true
+local queueAnyway = false
+local queueShowPads = false
+local queueSpeed = 22
+local queueMode = "2v2"
+local queueWalking = false
+local queueWaiting = false
+local queueAnchorKey = nil
+local queueStatusTxt = "Idle"
+local queuePara = nil
+local padMarks = {}
+
+local queueAutoHop = true
+local queueHopTimeout = 20
+local queueHopping = false
+local hopPara = nil
+
+local PAD_KEYWORDS = { "pad", "queue", "plate", "podium", "platform", "circle", "ready", "slot", "spawn" }
+local CLUSTER_JOIN = 14
+local ARRIVE_DIST = 3.5
+local WALK_TIMEOUT = 25
+local RETRY_COOLDOWN = 1
+local HOP_RETRY = 12
+
+local function setQueueStatus(t)
+	if queueStatusTxt == t then return end
+	queueStatusTxt = t
+	if queuePara and queuePara.SetDesc then
+		pcall(function() queuePara:SetDesc(t) end)
+	end
+end
+
+local function setHopText(t)
+	if hopPara and hopPara.SetDesc then
+		pcall(function() hopPara:SetDesc(t or "—") end)
+	end
+end
+
+local function flatten(p)
+	return math.max(p.Size.X, p.Size.Z)
+end
+
+local function flatPos(v)
+	return Vector3.new(v.X, 0, v.Z)
+end
+
+local function getDuelGroup()
+	local lobby = Workspace:FindFirstChild("Lobby")
+	if not lobby then return nil end
+
+	local named = lobby:FindFirstChild("DuelRingsGroup", true)
+	if named then return named end
+
+	local kids = lobby:GetChildren()
+	local third = kids[3]
+	if third then
+		for _, d in ipairs(third:GetDescendants()) do
+			if d.Name:match("^DuelRing_") then return third end
+		end
+	end
+
+	for _, d in ipairs(kids) do
+		if d.Name:find("Ring") then return d end
+	end
+	return nil
+end
+
+local function ringMode(ring)
+	local a, b = ring.Name:match("(%d+)v(%d+)")
+	if not a or not b then return nil end
+	return a .. "v" .. b
+end
+
+local function ringCapacity(ring)
+	local a, b = ring.Name:match("(%d+)v(%d+)")
+	local n = math.max(tonumber(a) or 1, tonumber(b) or 1)
+	return math.clamp(n, 1, 8)
+end
+
+local function collectRings()
+	local group = getDuelGroup()
+	local out = {}
+	if not group then return out end
+	for _, d in ipairs(group:GetChildren()) do
+		if d.Name:match("^DuelRing_") then
+			local mode = ringMode(d)
+			if mode and (queueMode == "Auto" or mode == queueMode) then
+				table.insert(out, d)
+			end
+		end
+	end
+	return out
+end
+
+local function isPadPart(part)
+	if not part:IsA("BasePart") then return false end
+	if part.Transparency >= 0.98 then return false end
+	if part.Size.Y > 6 then return false end
+	local f = flatten(part)
+	if f < 1.5 or f > 90 then return false end
+
+	local n = part.Name:lower()
+	for _, k in ipairs(PAD_KEYWORDS) do
+		if n:find(k) then return true end
+	end
+
+	return f >= 5 and (f / math.max(part.Size.Y, 0.05)) >= 3
+end
+
+local function clusterParts(parts)
+	local cls = {}
+	for _, d in ipairs(parts) do
+		local joined = nil
+		local dFlat = flatPos(d.Position)
+		for _, cl in ipairs(cls) do
+			if (cl.flatPos - dFlat).Magnitude <= CLUSTER_JOIN then
+				joined = cl
+				break
+			end
+		end
+		if joined then
+			table.insert(joined.parts, d)
+			joined.center = (joined.center * joined.n + d.Position) / (joined.n + 1)
+			joined.flatPos = flatPos(joined.center)
+			joined.n += 1
+		else
+			table.insert(cls, { parts = { d }, center = d.Position, flatPos = dFlat, n = 1 })
+		end
+	end
+	return cls
+end
+
+local function makeCluster(parts)
+	local sum = Vector3.zero
+	local n = 0
+	for _, p in ipairs(parts) do
+		sum += p.Position
+		n += 1
+	end
+	if n == 0 then return nil end
+
+	local cl = { parts = parts, n = n, center = sum / n }
+	cl.flatPos = flatPos(cl.center)
+
+	local half = 2
+	local top = -math.huge
+	for _, p in ipairs(parts) do
+		half = math.max(half, (flatPos(p.Position) - cl.flatPos).Magnitude + flatten(p) / 2)
+		top = math.max(top, p.Position.Y + p.Size.Y / 2)
+	end
+	cl.half = math.clamp(half, 1.5, 40)
+	cl.top = (top == -math.huge) and cl.center.Y or top
+	cl.anchor = cl.parts[1]
+	cl.key = string.format("%d_%d_%d", math.round(cl.flatPos.X), math.round(cl.top), math.round(cl.flatPos.Z))
+	return cl
+end
+
+local function splitCluster(cl)
+	local minX, maxX, minZ, maxZ = math.huge, -math.huge, math.huge, -math.huge
+	for _, p in ipairs(cl.parts) do
+		minX = math.min(minX, p.Position.X); maxX = math.max(maxX, p.Position.X)
+		minZ = math.min(minZ, p.Position.Z); maxZ = math.max(maxZ, p.Position.Z)
+	end
+	local axisX = (maxX - minX) >= (maxZ - minZ)
+	local a, b = {}, {}
+	for _, p in ipairs(cl.parts) do
+		local left
+		if axisX then
+			left = p.Position.X < cl.center.X
+		else
+			left = p.Position.Z < cl.center.Z
+		end
+		if left then table.insert(a, p) else table.insert(b, p) end
+	end
+	return a, b
+end
+
+local function ringPads(ring)
+	local raw = {}
+	for _, d in ipairs(ring:GetDescendants()) do
+		if isPadPart(d) then table.insert(raw, d) end
+	end
+	if #raw == 0 then return {} end
+
+	local good = {}
+	for _, cl in ipairs(clusterParts(raw)) do
+		local c = makeCluster(cl.parts)
+		if c then table.insert(good, c) end
+	end
+	table.sort(good, function(a, b) return a.half > b.half end)
+
+	local out = {}
+	for i = 1, math.min(2, #good) do
+		table.insert(out, good[i])
+	end
+
+	if #out == 1 and out[1].half >= 7 then
+		local a, b = splitCluster(out[1])
+		if #a > 0 and #b > 0 then
+			out = {}
+			local ca, cb = makeCluster(a), makeCluster(b)
+			if ca then table.insert(out, ca) end
+			if cb then table.insert(out, cb) end
+		end
+	end
+	return out
+end
+
+local function padOccupants(cl)
+	local out = {}
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p ~= plr then
+			local c = p.Character
+			local h = c and c:FindFirstChildOfClass("Humanoid")
+			local hrp = c and c:FindFirstChild("HumanoidRootPart")
+			if hrp and h and h.Health > 0 and c.Parent == Workspace then
+				local rel = hrp.Position - cl.center
+				if Vector2.new(rel.X, rel.Z).Magnitude <= cl.half + 2.5 and rel.Y >= -6 and rel.Y <= 10 then
+					table.insert(out, p)
+				end
+			end
+		end
+	end
+	return out
+end
+
+local function scanPads()
+	local out = {}
+	local rings = collectRings()
+	if #rings == 0 then return out end
+
+	local myR = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+
+	for _, ring in ipairs(rings) do
+		local cap = ringCapacity(ring)
+		local mode = ringMode(ring) or "?"
+
+		for _, cl in ipairs(ringPads(ring)) do
+			local occ = padOccupants(cl)
+			local selfOn = false
+			if myR then
+				local rel = myR.Position - cl.center
+				selfOn = Vector2.new(rel.X, rel.Z).Magnitude <= cl.half + 3 and rel.Y >= -6 and rel.Y <= 12
+			end
+
+			local count = #occ + (selfOn and 1 or 0)
+
+			table.insert(out, {
+				ring = ring,
+				mode = mode,
+				cl = cl,
+				cap = cap,
+				occupants = #occ,
+				count = count,
+				occupied = count > 0,
+				full = count >= cap,
+				selfOn = selfOn,
+				by = occ[1],
+			})
+		end
+	end
+
+	local myFlat = myR and flatPos(myR.Position) or Vector3.zero
+	table.sort(out, function(a, b)
+		return (a.cl.flatPos - myFlat).Magnitude < (b.cl.flatPos - myFlat).Magnitude
+	end)
+	return out
+end
+
+local function partnerHasPlayers(pads, pad)
+	for _, o in ipairs(pads) do
+		if o ~= pad and o.ring == pad.ring and o.occupants > 0 then
+			return true
+		end
+	end
+	return false
+end
+
+local function choosePad()
+	local myR = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+	if not myR then return nil, "No character" end
+	local myFlat = flatPos(myR.Position)
+
+	if not getDuelGroup() then return nil, "DuelRingsGroup not found" end
+
+	local pads = scanPads()
+	if #pads == 0 then
+		return nil, "No pads detected (" .. queueMode .. ")"
+	end
+
+	local mine = nil
+	for _, pd in ipairs(pads) do
+		if pd.selfOn then
+			mine = pd
+			break
+		end
+	end
+
+	if mine and not mine.full then
+		if mine.occupants > 0 then
+			return mine, "On pad — waiting for match"
+		end
+		if partnerHasPlayers(pads, mine) then
+			return mine, "On pad — waiting for match"
+		end
+		return mine, "On pad — waiting for partner"
+	end
+
+	local best, bestDist = nil, math.huge
+	for _, pd in ipairs(pads) do
+		if not pd.selfOn and not pd.full then
+			local usable = pd.occupants > 0 or partnerHasPlayers(pads, pd)
+			if usable then
+				local d = (pd.cl.flatPos - myFlat).Magnitude
+				if d < bestDist then
+					best, bestDist = pd, d
+				end
+			end
+		end
+	end
+
+	if best then
+		if mine then
+			return best, "My pad is full — switching (" .. best.mode .. ")"
+		end
+		return best, "Walking to free pad (" .. best.mode .. ")"
+	end
+
+	if mine and mine.full then
+		for _, pd in ipairs(pads) do
+			if pd.ring == mine.ring and not pd.full and not pd.selfOn then
+				return pd, "Side full — other pad (" .. pd.mode .. ")"
+			end
+		end
+	end
+
+	if mine then return mine, "On pad — waiting" end
+
+	if queueAnyway then
+		local nearest, nd = nil, math.huge
+		for _, pd in ipairs(pads) do
+			if not pd.occupied then
+				local d = (pd.cl.flatPos - myFlat).Magnitude
+				if d < nd then
+					nd, nearest = d, pd
+				end
+			end
+		end
+		if nearest then return nearest, "Goto nearest pad (empty)" end
+		return nil, "All pads taken"
+	end
+
+	return nil, "Nobody standing on a pad"
+end
+
+local function walkTo(pd)
+	local spot = Vector3.new(pd.cl.flatPos.X, pd.cl.top + 1, pd.cl.flatPos.Z)
+	local started = os.clock()
+	local lastPos = nil
+	local lastMove = os.clock()
+
+	while ALIVE and queueOn do
+		if matchLive() then return false, "matched" end
+		if os.clock() - started > WALK_TIMEOUT then return false, "timeout" end
+
+		local char = plr.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		local hrp = char and char:FindFirstChild("HumanoidRootPart")
+		if not (hum and hrp and hum.Health > 0) then return false, "no character" end
+
+		local dist = (flatPos(hrp.Position) - pd.cl.flatPos).Magnitude
+		if dist <= ARRIVE_DIST then return true, "arrived" end
+
+		if dist > 6 and (#padOccupants(pd.cl) + 1) > pd.cap then return false, "pad filled" end
+
+		if queueNoclip then applyNoclip() end
+		if queueSpeed > 0 then hum.WalkSpeed = queueSpeed end
+		hum:MoveTo(spot)
+
+		task.wait(0.2)
+
+		hrp = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+		if not hrp then return false, "died" end
+
+		local cur = flatPos(hrp.Position)
+		if not lastPos or (cur - lastPos).Magnitude > 0.5 then
+			lastPos = cur
+			lastMove = os.clock()
+		elseif queueTeleport and os.clock() - lastMove >= 1.2 and dist > 6 then
+			hrp.CFrame = CFrame.new(spot + Vector3.new(0, 4, 0))
+			lastMove = os.clock()
+			task.wait(0.4)
+		end
+	end
+	return false, "stopped"
+end
+
+local function finishWalk()
+	queueWalking = false
+	queueAnchorKey = nil
+	if queueNoclip and not noclip then restoreNoclip() end
+	local hum = plr.Character and plr.Character:FindFirstChildOfClass("Humanoid")
+	local hrp = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+	if hum and hrp then
+		pcall(function() hum:MoveTo(hrp.Position) end)
+		hum.WalkSpeed = speedOn and walkSpeed or 16
+	end
+end
+
+local function runOnce()
+	queueWaiting = false
+	if matchLive() then return end
+
+	local char = plr.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	if not (hum and hrp and hum.Health > 0) then return end
+
+	local target, msg = choosePad()
+	setQueueStatus(msg or "Idle")
+	if not target then return end
+
+	if target.selfOn then
+		queueWaiting = true
+		finishWalk()
+		return
+	end
+
+	if queueWalking and queueAnchorKey == target.cl.key then return end
+
+	queueWalking = true
+	queueAnchorKey = target.cl.key
+	local arrived = walkTo(target)
+	finishWalk()
+
+	if not queueOn then
+		setQueueStatus("Stopped")
+	elseif arrived then
+		queueWaiting = true
+		setQueueStatus("On pad — waiting for match")
+	else
+		setQueueStatus("Retrying…")
+	end
+end
+
+local function hopForQueue()
+	if queueHopping then return end
+	queueHopping = true
+	setQueueStatus("No match — hopping")
+	task.spawn(function()
+		pcall(function() serverHopMostPlayers() end)
+		task.wait(HOP_RETRY)
+		queueHopping = false
+	end)
+end
+
+local function clearPadMarks()
+	for _, m in pairs(padMarks) do
+		pcall(function() m:Destroy() end)
+	end
+	padMarks = {}
+end
+
+local function markPads()
+	if not queueShowPads then
+		if next(padMarks) then clearPadMarks() end
+		return
+	end
+	local pads = scanPads()
+	local seen = {}
+	for _, pd in ipairs(pads) do
+		local anchor = pd.cl.anchor
+		if anchor and anchor.Parent then
+			seen[anchor] = true
+			local ad = padMarks[anchor]
+			if not ad or not ad.Parent then
+				ad = Instance.new("BoxHandleAdornment")
+				ad.Adornee = anchor
+				ad.AlwaysOnTop = true
+				ad.Transparency = 0.45
+				ad.ZIndex = 12
+				ad.Parent = anchor
+				padMarks[anchor] = ad
+			end
+			ad.Size = Vector3.new(pd.cl.half * 2, 5, pd.cl.half * 2)
+			if pd.full then
+				ad.Color3 = Color3.fromRGB(255, 90, 90)
+			elseif pd.occupied then
+				ad.Color3 = Color3.fromRGB(255, 210, 90)
+			else
+				ad.Color3 = Color3.fromRGB(90, 255, 130)
+			end
+		end
+	end
+	for anchor, ad in pairs(padMarks) do
+		if not seen[anchor] then
+			pcall(function() ad:Destroy() end)
+			padMarks[anchor] = nil
+		end
+	end
+end
+
+task.spawn(function()
+	local nextTry = 0
+	while ALIVE do
+		task.wait(0.45)
+		if not queueOn then
+			queueWaiting = false
+			if queueWalking then finishWalk() end
+			markPads()
+		elseif matchLive() then
+			queueWaiting = false
+			if queueWalking then finishWalk() end
+			setQueueStatus("In match — standing by")
+			markPads()
+		elseif not queueWalking and not queueHopping and os.clock() >= nextTry then
+			local ok, err = pcall(runOnce)
+			if not ok then
+				setQueueStatus("Error: " .. tostring(err))
+				nextTry = os.clock() + RETRY_COOLDOWN
+			end
+			markPads()
+		end
+	end
+end)
+
+task.spawn(function()
+	local since = nil
+	while ALIVE do
+		task.wait(1)
+		local armed = queueOn and queueAutoHop and queueWaiting and not queueWalking
+			and not queueHopping and not matchLive()
+
+		if armed then
+			since = since or os.clock()
+			local left = queueHopTimeout - (os.clock() - since)
+			if left <= 0 then
+				since = nil
+				setHopText("Hopping…")
+				hopForQueue()
+			else
+				setHopText("Hop in " .. math.ceil(left) .. "s")
+			end
+		else
+			since = nil
+			setHopText(nil)
+		end
+	end
+end)
+
+-- ===================== TABS =====================
 local mainTab = Window:Tab({ Title = "Kill All", Icon = "skull" })
 
 mainTab:Section({ Title = "Auto Kill" })
 
--- FIX: one Auto Kill toggle instead of four mode toggles. Pacing follows the
--- round you're actually in, so a mode mismatch can't leave it doing nothing.
-mainTab:Toggle({
-	Title = "Auto Kill",
-	Value = false,
-	Callback = function(v)
-		autoKill = v
-		if v then task.spawn(prepGun) else releaseGun() end
-	end,
-})
+reg("autoKill", function(v)
+	autoKill = v
+	if v then task.spawn(prepGun) else releaseGun() end
+end, nil, true)
 
-mainTab:Toggle({
+reg("autoEquipEnabled", function(v) autoEquipEnabled = v end, nil, true)
+
+reg("waitRoundStart", function(v) waitRoundStart = v end, nil, true)
+
+reg("killAura", function(v)
+	killAura = v
+	if v then task.spawn(prepGun) else releaseGun() end
+end, nil, false)
+
+reg("killKeyEnabled", function(v) killKeyEnabled = v end, nil, false)
+
+reg("teamCheck", function(v) teamCheck = v end, nil, true)
+
+reg("verBalas", function(v) verBalas = v end, nil, true)
+
+reg("verSonido", function(v) verSonido = v end, nil, true)
+
+local elAutoKill = mainTab:Toggle({
+	Title = "Auto Kill",
+	Value = true,
+	Callback = function(v) setCfg("autoKill", v) end,
+})
+CFG.autoKill.el = elAutoKill
+
+local elAutoEquip = mainTab:Toggle({
 	Title = "Auto Equip Gun",
 	Value = true,
-	Callback = function(v) autoEquipEnabled = v end,
+	Callback = function(v) setCfg("autoEquipEnabled", v) end,
 })
+CFG.autoEquipEnabled.el = elAutoEquip
 
--- FIX: "Auto Equip Delay" slider removed
-
-mainTab:Toggle({
+local elWaitRound = mainTab:Toggle({
 	Title = "Wait For Round Start",
 	Value = true,
-	Callback = function(v) waitRoundStart = v end,
+	Callback = function(v) setCfg("waitRoundStart", v) end,
 })
+CFG.waitRoundStart.el = elWaitRound
 
-mainTab:Toggle({
+local elKillAura = mainTab:Toggle({
 	Title = "Kill Aura",
 	Value = false,
-	Callback = function(v)
-		killAura = v
-		-- FIX: driven by the shared kill driver, so no duplicate loop
-		if v then task.spawn(prepGun) else releaseGun() end
-	end,
+	Callback = function(v) setCfg("killAura", v) end,
 })
+CFG.killAura.el = elKillAura
 
 mainTab:Button({
 	Title = "Kill All (one time)",
@@ -1349,13 +1877,14 @@ mainTab:Button({
 
 mainTab:Section({ Title = "Keybind" })
 
-mainTab:Toggle({
+local elKillKeyToggle = mainTab:Toggle({
 	Title = "Kill All Keybind",
 	Value = false,
-	Callback = function(v) killKeyEnabled = v end,
+	Callback = function(v) setCfg("killKeyEnabled", v) end,
 })
+CFG.killKeyEnabled.el = elKillKeyToggle
 
-mainTab:Keybind({
+local elKillKey = mainTab:Keybind({
 	Title = "Kill All Key",
 	Value = killKeyName,
 	Callback = function(v)
@@ -1372,23 +1901,26 @@ mainTab:Keybind({
 
 mainTab:Section({ Title = "Options" })
 
-mainTab:Toggle({
+local elTeamCheck = mainTab:Toggle({
 	Title = "Team Check",
 	Value = true,
-	Callback = function(v) teamCheck = v end,
+	Callback = function(v) setCfg("teamCheck", v) end,
 })
+CFG.teamCheck.el = elTeamCheck
 
-mainTab:Toggle({
+local elShowBullets = mainTab:Toggle({
 	Title = "Show bullets",
 	Value = true,
-	Callback = function(v) verBalas = v end,
+	Callback = function(v) setCfg("verBalas", v) end,
 })
+CFG.verBalas.el = elShowBullets
 
-mainTab:Toggle({
+local elSound = mainTab:Toggle({
 	Title = "Sound",
 	Value = true,
-	Callback = function(v) verSonido = v end,
+	Callback = function(v) setCfg("verSonido", v) end,
 })
+CFG.verSonido.el = elSound
 
 mainTab:Section({ Title = "Stats" })
 
@@ -1417,55 +1949,65 @@ mainTab:Button({
 	end,
 })
 
--- Auto Shot lives on its own tab: separate toggle, delay and filters.
 local shotTab = Window:Tab({ Title = "Auto Shot", Icon = "crosshair" })
 
 shotTab:Section({ Title = "Auto Shot" })
 
-shotTab:Toggle({
+reg("autoShot", function(v)
+	autoShot = v
+	if v then
+		shotGen += 1
+		local gen = shotGen
+		task.spawn(function()
+			while ALIVE and autoShot and shotGen == gen do
+				local ok, waitTime = pcall(autoShotStep)
+				if not ok or waitTime == nil then
+					task.wait(0.2)
+				elseif waitTime < 0 then
+					task.wait(0.3)
+				else
+					task.wait(waitTime)
+				end
+			end
+		end)
+	end
+end, nil, false)
+
+reg("autoShotDelay", function(v) autoShotDelay = tonumber(v) or 0.1 end, nil, 0.1)
+
+reg("wallCheck", function(v) wallCheck = v end, nil, true)
+
+reg("shotTeamCheck", function(v) shotTeamCheck = v end, nil, true)
+
+local elAutoShot = shotTab:Toggle({
 	Title = "Enable",
 	Value = false,
-	Callback = function(v)
-		autoShot = v
-		if v then
-			shotGen += 1
-			local gen = shotGen
-			task.spawn(function()
-				-- gen guard stops duplicate loops when toggled twice
-				while ALIVE and autoShot and shotGen == gen do
-					local ok, waitTime = pcall(autoShotStep)
-					if not ok or waitTime == nil then
-						task.wait(0.2)
-					elseif waitTime < 0 then
-						task.wait(0.3)
-					else
-						task.wait(waitTime)
-					end
-				end
-			end)
-		end
-	end,
+	Callback = function(v) setCfg("autoShot", v) end,
 })
+CFG.autoShot.el = elAutoShot
 
-shotTab:Slider({
+local elShotDelay = shotTab:Slider({
 	Title = "Shot Delay (seconds)",
 	Value = { Min = 0, Max = 1, Default = 0.1, Increment = 0.05 },
-	Callback = function(v) autoShotDelay = tonumber(v) or 0.1 end,
+	Callback = function(v) setCfg("autoShotDelay", tonumber(v) or 0.1) end,
 })
+CFG.autoShotDelay.el = elShotDelay
 
 shotTab:Section({ Title = "Filters" })
 
-shotTab:Toggle({
+local elWallCheck = shotTab:Toggle({
 	Title = "Wall Check",
 	Value = true,
-	Callback = function(v) wallCheck = v end,
+	Callback = function(v) setCfg("wallCheck", v) end,
 })
+CFG.wallCheck.el = elWallCheck
 
-shotTab:Toggle({
+local elShotTeam = shotTab:Toggle({
 	Title = "Team Check",
 	Value = true,
-	Callback = function(v) shotTeamCheck = v end,
+	Callback = function(v) setCfg("shotTeamCheck", v) end,
 })
+CFG.shotTeamCheck.el = elShotTeam
 
 shotTab:Paragraph({
 	Title = "Note",
@@ -1476,155 +2018,177 @@ local tradeTab = Window:Tab({ Title = "Trade", Icon = "repeat" })
 
 tradeTab:Section({ Title = "Trading" })
 
-tradeTab:Toggle({
+reg("autoTradeAll", function(v)
+	autoTradeAll = v
+	if v then
+		task.spawn(function()
+			while ALIVE and autoTradeAll do
+				if tradeRunning then
+					task.wait(0.25)
+				else
+					pcall(sweepAllTrades)
+					task.wait()
+				end
+			end
+		end)
+	end
+end, nil, false)
+
+reg("autoAcceptReq", function(v) autoAcceptReq = v end, nil, false)
+
+reg("rearm", function(v) REARM_TIME = tonumber(v) or 5 end, nil, 5)
+
+local elTradeAll = tradeTab:Toggle({
 	Title = "Auto Trade All",
 	Value = false,
-	Callback = function(v)
-		autoTradeAll = v
-		if v then
-			task.spawn(function()
-				while ALIVE and autoTradeAll do
-					if tradeRunning then
-						task.wait(0.25)
-					else
-						pcall(sweepAllTrades)
-						task.wait()
-					end
-				end
-			end)
-		end
-	end,
+	Callback = function(v) setCfg("autoTradeAll", v) end,
 })
+CFG.autoTradeAll.el = elTradeAll
 
-tradeTab:Toggle({
+local elAcceptReq = tradeTab:Toggle({
 	Title = "Auto Accept Request",
 	Value = false,
-	Callback = function(v) autoAcceptReq = v end,
+	Callback = function(v) setCfg("autoAcceptReq", v) end,
 })
+CFG.autoAcceptReq.el = elAcceptReq
 
 tradeTab:Section({ Title = "Options" })
 
-tradeTab:Slider({
+local elRearm = tradeTab:Slider({
 	Title = "Re-trade delay (seconds)",
 	Value = { Min = 1, Max = 30, Default = 5, Increment = 1 },
-	Callback = function(v) REARM_TIME = tonumber(v) or 5 end,
+	Callback = function(v) setCfg("rearm", tonumber(v) or 5) end,
 })
+CFG.rearm.el = elRearm
 
 tradeTab:Section({ Title = "Server Hop" })
 
 tradeTab:Button({
 	Title = "Server Hop (Most Players)",
-	Callback = function() serverHopMostPlayers() end,
-})
-
-tradeTab:Section({ Title = "Info" })
-
-tradeTab:Paragraph({
-	Title = "Note",
-	Desc = "Auto Trade All pauses while you're in a trade and incoming requests are auto-declined. Server Hop needs HTTP request support.",
+	Callback = function() task.spawn(function() pcall(serverHopMostPlayers) end) end,
 })
 
 local hbTab = Window:Tab({ Title = "Hitbox", Icon = "box" })
 
 hbTab:Section({ Title = "Hitbox Expander" })
 
-hbTab:Toggle({
-	Title = "Enable",
-	Value = false,
-	Callback = function(v)
-		hitboxOn = v
-		if not v then
-			for _, p in ipairs(Players:GetPlayers()) do
-				if p.Character then
-					local r = p.Character:FindFirstChild("HumanoidRootPart")
-					if r then clearHitbox(r) end
-				end
+reg("hitboxOn", function(v)
+	hitboxOn = v
+	if not v then
+		for _, p in ipairs(Players:GetPlayers()) do
+			if p.Character then
+				local r = p.Character:FindFirstChild("HumanoidRootPart")
+				if r then clearHitbox(r) end
 			end
 		end
-	end,
-})
+	end
+end, nil, false)
 
-hbTab:Slider({
+reg("hitboxSize", function(v) hitboxSize = tonumber(v) or 13 end, nil, 13)
+reg("hitboxColor", function(v) hitboxColor = v end, nil, Color3.fromRGB(255, 0, 0))
+reg("hitboxTrans", function(v) hitboxTrans = tonumber(v) or 0.8 end, nil, 0.8)
+
+local elHitboxOn = hbTab:Toggle({
+	Title = "Enable",
+	Value = false,
+	Callback = function(v) setCfg("hitboxOn", v) end,
+})
+CFG.hitboxOn.el = elHitboxOn
+
+local elHitboxSize = hbTab:Slider({
 	Title = "Size",
 	Value = { Min = 5, Max = 50, Default = 13, Increment = 1 },
-	Callback = function(v) hitboxSize = tonumber(v) or 13 end,
+	Callback = function(v) setCfg("hitboxSize", tonumber(v) or 13) end,
 })
+CFG.hitboxSize.el = elHitboxSize
 
-hbTab:Colorpicker({
+local elHitboxColor = hbTab:Colorpicker({
 	Title = "Color",
 	Default = Color3.fromRGB(255, 0, 0),
-	Callback = function(c) hitboxColor = c end,
+	Callback = function(c) setCfg("hitboxColor", c) end,
 })
+CFG.hitboxColor.el = elHitboxColor
 
-hbTab:Slider({
+local elHitboxTrans = hbTab:Slider({
 	Title = "Transparency",
 	Value = { Min = 0, Max = 1, Default = 0.8, Increment = 0.1 },
-	Callback = function(v) hitboxTrans = tonumber(v) or 0.8 end,
+	Callback = function(v) setCfg("hitboxTrans", tonumber(v) or 0.8) end,
 })
+CFG.hitboxTrans.el = elHitboxTrans
 
 local plTab = Window:Tab({ Title = "Player", Icon = "settings" })
 
 plTab:Section({ Title = "Movement" })
 
-plTab:Toggle({
+reg("speedOn", function(v)
+	speedOn = v
+	local h = plr.Character and plr.Character:FindFirstChildOfClass("Humanoid")
+	if v then
+		if h then
+			speedOriginal = h.WalkSpeed
+			h.WalkSpeed = walkSpeed
+		end
+	elseif h then
+		h.WalkSpeed = speedOriginal or 16
+	end
+end, nil, false)
+
+reg("walkSpeed", function(v)
+	walkSpeed = tonumber(v) or 16
+	if speedOn then
+		local h = plr.Character and plr.Character:FindFirstChildOfClass("Humanoid")
+		if h then h.WalkSpeed = walkSpeed end
+	end
+end, nil, 16)
+
+reg("infJump", function(v) infJump = v end, nil, false)
+
+reg("noclip", function(v)
+	noclip = v
+	if v then applyNoclip() else restoreNoclip() end
+end, nil, false)
+
+reg("fullbright", function(v)
+	fullbright = v
+	applyFullbright(v)
+end, nil, true)
+
+local elSpeed = plTab:Toggle({
 	Title = "Speed",
 	Value = false,
-	Callback = function(v)
-		speedOn = v
-		local h = plr.Character and plr.Character:FindFirstChildOfClass("Humanoid")
-		if v then
-			-- FIX: remember the game's real default instead of hardcoding 16
-			if h then
-				speedOriginal = h.WalkSpeed
-				h.WalkSpeed = walkSpeed
-			end
-		elseif h then
-			h.WalkSpeed = speedOriginal or 16
-		end
-	end,
+	Callback = function(v) setCfg("speedOn", v) end,
 })
+CFG.speedOn.el = elSpeed
 
-plTab:Slider({
+local elWalkSpeed = plTab:Slider({
 	Title = "Walk Speed",
 	Value = { Min = 16, Max = 200, Default = 16, Increment = 1 },
-	Callback = function(v)
-		walkSpeed = tonumber(v) or 16
-		if speedOn then
-			local h = plr.Character and plr.Character:FindFirstChildOfClass("Humanoid")
-			if h then h.WalkSpeed = walkSpeed end
-		end
-	end,
+	Callback = function(v) setCfg("walkSpeed", tonumber(v) or 16) end,
 })
+CFG.walkSpeed.el = elWalkSpeed
 
-plTab:Toggle({
+local elInfJump = plTab:Toggle({
 	Title = "Infinite Jump",
 	Value = false,
-	Callback = function(v) infJump = v end,
+	Callback = function(v) setCfg("infJump", v) end,
 })
+CFG.infJump.el = elInfJump
 
-plTab:Toggle({
+local elNoclip = plTab:Toggle({
 	Title = "Noclip",
 	Value = false,
-	Callback = function(v)
-		noclip = v
-		if v then
-			applyNoclip()
-		else
-			restoreNoclip()
-		end
-	end,
+	Callback = function(v) setCfg("noclip", v) end,
 })
+CFG.noclip.el = elNoclip
 
 plTab:Section({ Title = "Visual" })
 
-plTab:Toggle({
+local elFullbright = plTab:Toggle({
 	Title = "Fullbright",
 	Value = true,
-	Callback = function(v)
-		fullbright = v
-		applyFullbright(v)
-	end,
+	Callback = function(v) setCfg("fullbright", v) end,
 })
+CFG.fullbright.el = elFullbright
 
 local visTab = Window:Tab({ Title = "Visual", Icon = "eye" })
 
@@ -1645,14 +2209,10 @@ local function stripGunCooldowns()
 	end
 end
 
-visTab:Toggle({
-	Title = "Gun No Cooldown",
-	Value = false,
-	Callback = function(v)
-		gunNoCooldown = v
-		if v then stripGunCooldowns() end
-	end,
-})
+reg("gunNoCooldown", function(v)
+	gunNoCooldown = v
+	if v then stripGunCooldowns() end
+end, nil, false)
 
 local KNIFE_FLAG = "Knxy_KnifeGiven"
 local knifeTemplate = nil
@@ -1692,29 +2252,42 @@ local function giveKnife()
 	return true
 end
 
-visTab:Toggle({
+reg("knifeNoCooldown", function(v)
+	knifeNoCooldown = v
+	if v then giveKnife() end
+end, nil, false)
+
+reg("dashNoCooldown", function(v)
+	dashNoCooldown = v
+	if v then
+		task.spawn(stripAbilityCooldowns)
+	else
+		restoreAbilityCooldowns()
+	end
+end, nil, false)
+
+local elGunCD = visTab:Toggle({
+	Title = "Gun No Cooldown",
+	Value = false,
+	Callback = function(v) setCfg("gunNoCooldown", v) end,
+})
+CFG.gunNoCooldown.el = elGunCD
+
+local elKnifeCD = visTab:Toggle({
 	Title = "Throw Knife No Cooldown",
 	Value = false,
-	Callback = function(v)
-		knifeNoCooldown = v
-		if v then giveKnife() end
-	end,
+	Callback = function(v) setCfg("knifeNoCooldown", v) end,
 })
+CFG.knifeNoCooldown.el = elKnifeCD
 
 visTab:Section({ Title = "Abilities" })
 
-visTab:Toggle({
+local elDashCD = visTab:Toggle({
 	Title = "Dash No Cooldown",
 	Value = false,
-	Callback = function(v)
-		dashNoCooldown = v
-		if v then
-			task.spawn(stripAbilityCooldowns)
-		else
-			restoreAbilityCooldowns()
-		end
-	end,
+	Callback = function(v) setCfg("dashNoCooldown", v) end,
 })
+CFG.dashNoCooldown.el = elDashCD
 
 visTab:Section({ Title = "Info" })
 
@@ -1727,60 +2300,77 @@ local espTab = Window:Tab({ Title = "ESP", Icon = "scan-eye" })
 
 espTab:Section({ Title = "ESP" })
 
-espTab:Toggle({
+reg("espMaster", function(v)
+	espMaster = v
+	if not v then clearAllEsp() end
+end, nil, true)
+reg("espTeamCheck", function(v) espTeamCheck = v end, nil, true)
+reg("espMatchCheck", function(v) espMatchCheck = v end, nil, true)
+reg("espSkeleton", function(v) espSkeleton = v end, nil, true)
+reg("espTracers", function(v) espTracers = v end, nil, false)
+reg("espHP", function(v) espHP = v end, nil, false)
+reg("espNames", function(v) espNames = v end, nil, false)
+reg("espColor", function(v) espColor = v end, nil, Color3.fromRGB(255, 0, 0))
+
+local elEspMaster = espTab:Toggle({
 	Title = "Enable ESP",
 	Value = true,
-	Callback = function(v)
-		espMaster = v
-		if not v then clearAllEsp() end
-	end,
+	Callback = function(v) setCfg("espMaster", v) end,
 })
+CFG.espMaster.el = elEspMaster
 
-espTab:Toggle({
+local elEspTeam = espTab:Toggle({
 	Title = "Team Check",
 	Value = true,
-	Callback = function(v) espTeamCheck = v end,
+	Callback = function(v) setCfg("espTeamCheck", v) end,
 })
+CFG.espTeamCheck.el = elEspTeam
 
-espTab:Toggle({
+local elEspMatch = espTab:Toggle({
 	Title = "Match Check",
 	Value = true,
-	Callback = function(v) espMatchCheck = v end,
+	Callback = function(v) setCfg("espMatchCheck", v) end,
 })
+CFG.espMatchCheck.el = elEspMatch
 
 espTab:Section({ Title = "Features" })
 
-espTab:Toggle({
+local elEspSkeleton = espTab:Toggle({
 	Title = "Skeleton",
 	Value = true,
-	Callback = function(v) espSkeleton = v end,
+	Callback = function(v) setCfg("espSkeleton", v) end,
 })
+CFG.espSkeleton.el = elEspSkeleton
 
-espTab:Toggle({
+local elEspTracers = espTab:Toggle({
 	Title = "Tracers",
 	Value = false,
-	Callback = function(v) espTracers = v end,
+	Callback = function(v) setCfg("espTracers", v) end,
 })
+CFG.espTracers.el = elEspTracers
 
-espTab:Toggle({
+local elEspHP = espTab:Toggle({
 	Title = "Player HP",
 	Value = false,
-	Callback = function(v) espHP = v end,
+	Callback = function(v) setCfg("espHP", v) end,
 })
+CFG.espHP.el = elEspHP
 
-espTab:Toggle({
+local elEspNames = espTab:Toggle({
 	Title = "Player Names",
 	Value = false,
-	Callback = function(v) espNames = v end,
+	Callback = function(v) setCfg("espNames", v) end,
 })
+CFG.espNames.el = elEspNames
 
 espTab:Section({ Title = "Style" })
 
-espTab:Colorpicker({
+local elEspColor = espTab:Colorpicker({
 	Title = "ESP Color",
 	Default = Color3.fromRGB(255, 0, 0),
-	Callback = function(c) espColor = c end,
+	Callback = function(c) setCfg("espColor", c) end,
 })
+CFG.espColor.el = elEspColor
 
 espTab:Section({ Title = "Info" })
 
@@ -1789,617 +2379,278 @@ espTab:Paragraph({
 	Desc = "ESP is fully client-side. Team Check hides teammates, Match Check activates ESP automatically when a match starts.",
 })
 
--- ===== AUTO QUEUE =====
--- Opponent-driven: find the pad another player is standing on and walk to the
--- partner pad on the far side of it. Ring models are only used as a hint for
--- the mode dropdown, so a missing/renamed ring can't stop the walk any more.
--- Movement is done by stepping the root straight at the pad (noclip is on for
--- the walk), because Humanoid:MoveTo was stalling in the lobby.
-local autoQueue = false
-local queueStay = 5
-local queueGen = 0
-local queueMode = "Auto"
-local queueStatus = "off"
-local queueClipSaved = {}
-
-local QUEUE_POLL = 0.25
-local CLUSTER_DIST = 4
-local PAD_REFRESH = 2
-local WALK_SPEED = 26
-local RING_MODES = { "1v1", "2v2", "3v3", "4v4" }
-
-local function qlog(...)
-	print("[Knxy][Queue]", ...)
-end
-
-local function stopWalk()
-	pcall(function()
-		local h = plr.Character and plr.Character:FindFirstChildOfClass("Humanoid")
-		local r = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
-		if h and r then h:MoveTo(r.Position) end
-	end)
-end
-
--- noclip that lives only for the walk to the pad
-local function queueNoclipOn()
-	local char = plr.Character
-	if not char then return end
-	for _, p in ipairs(char:GetDescendants()) do
-		if p:IsA("BasePart") then
-			if queueClipSaved[p] == nil then queueClipSaved[p] = p.CanCollide end
-			p.CanCollide = false
-		end
+-- AUTO QUEUE TAB
+reg("queueOn", function(v)
+	queueOn = v
+	if not v then
+		queueWalking = false
+		queueWaiting = false
+		queueAnchorKey = nil
+		if not noclip then restoreNoclip() end
+		setQueueStatus("Idle")
+		setHopText(nil)
 	end
-end
+end, nil, true)
 
-local function queueNoclipOff()
-	local char = plr.Character
-	if char then
-		for _, p in ipairs(char:GetDescendants()) do
-			if p:IsA("BasePart") then
-				local v = queueClipSaved[p]
-				p.CanCollide = (v == nil) and true or v
-			end
-		end
-	end
-	queueClipSaved = {}
-end
+reg("queueMode", function(v)
+	queueMode = v
+	queueAnchorKey = nil
+end, nil, "2v2")
 
-local function myPos()
-	local r = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
-	return r and r.Position or nil
-end
+reg("queueNoclip", function(v)
+	queueNoclip = v
+	if not v and not queueWalking and not noclip then restoreNoclip() end
+end, nil, true)
 
-local function flatDist(a, b)
-	return math.sqrt((a.X - b.X) ^ 2 + (a.Z - b.Z) ^ 2)
-end
+reg("queueTeleport", function(v) queueTeleport = v end, nil, true)
+reg("queueAnyway", function(v) queueAnyway = v end, nil, false)
+reg("queueSpeed", function(v) queueSpeed = tonumber(v) or 22 end, nil, 22)
 
-local function lobbyRoot()
-	return Workspace:FindFirstChild("Lobby")
-end
+reg("queueAutoHop", function(v)
+	queueAutoHop = v
+	if not v then setHopText(nil) end
+end, nil, true)
 
-local function duelRingGroup()
-	local l = lobbyRoot()
-	local g = l and l:FindFirstChild("DuelRingsGroup", true)
-	if g then return g end
-	return Workspace:FindFirstChild("DuelRingsGroup", true)
-end
+reg("queueHopTimeout", function(v) queueHopTimeout = math.clamp(tonumber(v) or 20, 1, 100) end, nil, 20)
 
-local function ringModeOf(ring)
-	local n = ring.Name:lower()
-	for _, k in ipairs(RING_MODES) do
-		if n:find(k, 1, true) then return k end
-	end
-	return nil
-end
-
-local function ringCandidates()
-	local out, seen = {}, {}
-	local function add(r)
-		if r and not seen[r] then
-			seen[r] = true
-			table.insert(out, r)
-		end
-	end
-
-	local group = duelRingGroup()
-	if group then
-		for _, d in ipairs(group:GetChildren()) do
-			if d:IsA("Model") or d:IsA("Folder") then add(d) end
-		end
-	end
-
-	local l = lobbyRoot()
-	if l then
-		for _, d in ipairs(l:GetDescendants()) do
-			if (d:IsA("Model") or d:IsA("Folder")) and d.Name:lower():find("ring", 1, true) then
-				add(d)
-			end
-		end
-		for _, d in ipairs(l:GetChildren()) do
-			if d:IsA("Model") or d:IsA("Folder") then add(d) end
-		end
-	end
-	return out
-end
-
-local function ringInfo(ring)
-	if not ring then return nil end
-	local ok, cf, size = pcall(function() return ring:GetBoundingBox() end)
-	if ok and cf and size then
-		return { center = cf.Position, size = size }
-	end
-	local okP, pivot = pcall(function() return ring:GetPivot() end)
-	if okP and pivot then
-		return { center = pivot.Position, size = Vector3.new(30, 10, 30) }
-	end
-	return nil
-end
-
-local function nearestRingInfo(pos)
-	if not pos then return nil end
-	local best, bestD = nil, math.huge
-	for _, ring in ipairs(ringCandidates()) do
-		local info = ringInfo(ring)
-		if info and info.size.X <= 300 and info.size.Z <= 300 then
-			local d = (info.center - pos).Magnitude
-			if d < bestD then best, bestD = info, d end
-		end
-	end
-	return best
-end
-
--- pads: parts whose name says pad/stand/..., else flat plates. Scanned across
--- the workspace every couple of seconds and clustered, so it works even when
--- the rings are not where we expect them.
-local PAD_HINTS = { "pad", "stand", "queue", "spot", "wait", "circle" }
-
-local function namedPad(part)
-	local n = part.Name:lower()
-	for _, k in ipairs(PAD_HINTS) do
-		if n:find(k, 1, true) then return true end
-	end
-	return false
-end
-
-local function cluster(list)
-	local out = {}
-	for _, e in ipairs(list) do
-		local merged = false
-		for _, c in ipairs(out) do
-			if (c.pos - e.pos).Magnitude <= CLUSTER_DIST then
-				c.pos = (c.pos * c.n + e.pos) / (c.n + 1)
-				c.n += 1
-				merged = true
-				break
-			end
-		end
-		if not merged then
-			table.insert(out, { part = e.part, pos = e.pos, n = 1 })
-		end
-	end
-	return out
-end
-
-local padCache = {}
-local padCacheAt = 0
-
-local function rebuildPadCache()
-	local named, flat = {}, {}
-	local me = myPos()
-	local myY = me and me.Y or 0
-
-	for _, d in ipairs(Workspace:GetDescendants()) do
-		if d:IsA("BasePart") then
-			local s = d.Size
-			if s.X >= 3 and s.Z >= 3 and s.X <= 30 and s.Z <= 30 and s.Y <= 6 then
-				if namedPad(d) then
-					table.insert(named, { part = d, pos = d.Position })
-				elseif s.Y <= 2.5 and d.Transparency < 0.95
-					and math.abs(d.Position.Y - myY) <= 25 then
-					table.insert(flat, { part = d, pos = d.Position })
-				end
-			end
-		end
-	end
-
-	if #named < 2 and #flat > 0 then
-		-- flat fallback: keep plates that sit inside/near a ring, otherwise the
-		-- map floor would hand back random tiles
-		local rings = {}
-		for _, r in ipairs(ringCandidates()) do
-			local info = ringInfo(r)
-			if info and info.size.X <= 300 and info.size.Z <= 300 then
-				table.insert(rings, info)
-			end
-		end
-		if #rings > 0 then
-			local nearRing = {}
-			for _, pad in ipairs(flat) do
-				for _, info in ipairs(rings) do
-					if (pad.pos - info.center).Magnitude <= math.max(info.size.X, info.size.Z) * 0.5 + 20 then
-						table.insert(nearRing, pad)
-						break
-					end
-				end
-			end
-			if #nearRing >= 2 then flat = nearRing end
-		end
-	end
-
-	-- named pads win; flat plates are only the fallback
-	local list = (#named >= 2) and cluster(named) or cluster(flat)
-	padCache = list
-	qlog(("pad cache: %d named, %d flat -> %d pads"):format(#named, #flat, #list))
-end
-
-local function padsOnMap()
-	if os.clock() - padCacheAt >= PAD_REFRESH then
-		padCacheAt = os.clock()
-		pcall(rebuildPadCache)
-	end
-	return padCache
-end
-
-local function padRadius(pad)
-	local s = pad.part and pad.part.Size or Vector3.new(8, 1, 8)
-	return math.max(4, math.max(s.X, s.Z) * 0.55)
-end
-
-local function standingOn(pad, p)
-	local c = p.Character
-	local h = c and c:FindFirstChildOfClass("Humanoid")
-	local r = c and c:FindFirstChild("HumanoidRootPart")
-	if not (h and r and h.Health > 0) then return false end
-	if math.abs(r.Position.Y - pad.pos.Y) > 8 then return false end
-	return flatDist(r.Position, pad.pos) <= padRadius(pad)
-end
-
-local function padTakenByOther(pad)
-	for _, p in ipairs(Players:GetPlayers()) do
-		if p ~= plr and standingOn(pad, p) then return true end
-	end
-	return false
-end
-
--- the pad someone is standing on, and who it is
-local function enemyOnPad(pads)
-	local best, bestD = nil, math.huge
-	for _, pad in ipairs(pads) do
-		for _, p in ipairs(Players:GetPlayers()) do
-			if p ~= plr and standingOn(pad, p) then
-				local r = p.Character.HumanoidRootPart.Position
-				local d = (pad.pos - r).Magnitude
-				if d < bestD then
-					best, bestD = { pad = pad, enemy = p, enemyPos = r }, d
-				end
-			end
-		end
-	end
-	return best
-end
-
--- pure: of the candidate pads, the one closest to 45 studs of the enemy's pad
--- but farthest from the enemy himself (i.e. the other side)
-local function pickOpposite(cands, enemyPos, basePos)
-	local best, bestD = nil, -1
-	for _, pad in ipairs(cands) do
-		local dBase = (pad.pos - basePos).Magnitude
-		local dEnemy = (pad.pos - enemyPos).Magnitude
-		if dBase >= 5 and dBase <= 70 and dEnemy >= 6 then
-			if dEnemy > bestD then best, bestD = pad, dEnemy end
-		end
-	end
-	return best
-end
-
-local function nearestPad(list, pos)
-	if not pos then return list[1] end
-	local best, bestD = nil, math.huge
-	for _, pad in ipairs(list) do
-		local d = (pad.pos - pos).Magnitude
-		if d < bestD then best, bestD = pad, d end
-	end
-	return best
-end
-
-local function filterMode(pads)
-	if queueMode == "Auto" then return pads end
-
-	local want = queueMode:lower()
-	local info = nil
-	for _, ring in ipairs(ringCandidates()) do
-		if ringModeOf(ring) == want then
-			info = ringInfo(ring)
-			if info then break end
-		end
-	end
-	if not info then return pads end
-
-	local kept = {}
-	local reach = math.max(info.size.X, info.size.Z) * 0.5 + 30
-	for _, pad in ipairs(pads) do
-		if (pad.pos - info.center).Magnitude <= reach then table.insert(kept, pad) end
-	end
-	return (#kept >= 2) and kept or pads
-end
-
--- step the root straight at the pad; no MoveTo, so it cannot stall or wander
-local function walkToPad(target, timeout)
-	local t0 = os.clock()
-	local arrived = false
-	local wantY = target.pos.Y + 2.5
-
-	queueNoclipOn()
-
-	while ALIVE and autoQueue and os.clock() - t0 < timeout do
-		local c = plr.Character
-		local h = c and c:FindFirstChildOfClass("Humanoid")
-		local r = c and c:FindFirstChild("HumanoidRootPart")
-		if not (h and r) or h.Health <= 0 then break end
-
-		local dx = target.pos.X - r.Position.X
-		local dz = target.pos.Z - r.Position.Z
-		local d = math.sqrt(dx * dx + dz * dz)
-		if d <= 2 then
-			arrived = true
-			break
-		end
-
-		local step = math.min(d, WALK_SPEED * 0.03)
-		local nx = r.Position.X + (dx / d) * step
-		local nz = r.Position.Z + (dz / d) * step
-
-		local ny = r.Position.Y
-		local dy = wantY - ny
-		if math.abs(dy) > 3 then
-			ny = ny + math.clamp(dy, -0.8, 0.8)
-		end
-
-		local rot = r.CFrame - r.CFrame.Position
-		r.CFrame = CFrame.new(Vector3.new(nx, ny, nz)) * rot
-
-		task.wait(0.03)
-	end
-
-	queueNoclipOff()
-
-	if arrived then
-		pcall(function()
-			local h = plr.Character and plr.Character:FindFirstChildOfClass("Humanoid")
-			if h then
-				h:MoveTo(Vector3.new(target.pos.X, target.pos.Y + 2.5, target.pos.Z))
-			end
-		end)
-	end
-
-	return arrived
-end
-
--- anyone waiting in the lobby (not in a match), nearest to me
-local function lobbyPlayer()
-	local me = myPos()
-	local best, bestD = nil, math.huge
-	for _, p in ipairs(Players:GetPlayers()) do
-		if p ~= plr then
-			local c = p.Character
-			local h = c and c:FindFirstChildOfClass("Humanoid")
-			local r = c and c:FindFirstChild("HumanoidRootPart")
-			if h and r and h.Health > 0 then
-				local m = p:GetAttribute("Match")
-				if m == nil or m == false or m == "" then
-					local d = me and (r.Position - me).Magnitude or 0
-					if d < bestD then
-						best, bestD = { enemy = p, pos = r.Position }, d
-					end
-				end
-			end
-		end
-	end
-	return best
-end
-
--- point on the opposite side of the ring centre from pos
-local function mirrorSpot(pos)
-	local info = nearestRingInfo(pos)
-	if not info then return nil end
-	local dir = pos - info.center
-	if dir.Magnitude < 1 then dir = Vector3.new(1, 0, 0) end
-	return info.center - dir.Unit * math.max(10, dir.Magnitude)
-end
-
-local function queueTick()
-	if matchLive() then
-		queueStatus = "in a match"
-		return 1
-	end
-
-	local pads = filterMode(padsOnMap())
-
-	-- already standing on one -> queued
-	for _, pad in ipairs(pads) do
-		if standingOn(pad, plr) then
-			queueStatus = "standing on " .. pad.part.Name
-			return 1
-		end
-	end
-
-	local target, why
-	local taken = enemyOnPad(pads)
-
-	if taken then
-		local partner = pickOpposite(pads, taken.enemyPos, taken.pad.pos)
-		if partner then
-			target = partner
-			why = "the pad opposite " .. taken.enemy.Name
-		else
-			-- pads not detected under them: mirror across the ring centre
-			local spot = mirrorSpot(taken.enemyPos)
-			if spot then
-				target = { part = taken.pad.part, pos = spot }
-				why = "the other side of the ring"
-			end
-		end
-	end
-
-	if not target and #pads > 0 then
-		local free = {}
-		for _, pad in ipairs(pads) do
-			if not padTakenByOther(pad) then table.insert(free, pad) end
-		end
-		target = nearestPad(free, myPos()) or nearestPad(pads, myPos())
-		why = "the nearest free pad"
-	end
-
-	if not target then
-		-- nothing pad-like at all: still walk opposite the other player
-		local other = lobbyPlayer()
-		if other then
-			local spot = mirrorSpot(other.pos)
-			if spot then
-				target = { part = nil, pos = spot }
-				why = "the other side of " .. other.enemy.Name
-			end
-		end
-	end
-
-	if not target then
-		queueStatus = (#pads == 0) and "no pads found" or "no pad to stand on"
-		return 1.5
-	end
-
-	queueStatus = "walking to " .. why
-	if walkToPad(target, 15) then
-		queueStatus = "queued — staying " .. queueStay .. "s"
-		task.wait(queueStay)
-		return 1
-	end
-	queueStatus = "retrying"
-	return QUEUE_POLL
-end
-
-local function startAutoQueue()
-	queueGen += 1
-	local gen = queueGen
-	qlog("started (" .. queueMode .. ")")
-	task.spawn(function()
-		while ALIVE and autoQueue and queueGen == gen do
-			local ok, waitTime = pcall(queueTick)
-			if not ok then
-				queueStatus = "error: " .. tostring(waitTime)
-				waitTime = 1
-			end
-			if not autoQueue or queueGen ~= gen then break end
-			task.wait(math.max(0.1, tonumber(waitTime) or QUEUE_POLL))
-		end
-	end)
-end
+reg("queueShowPads", function(v)
+	queueShowPads = v
+	if not v then clearPadMarks() end
+end, nil, false)
 
 local queueTab = Window:Tab({ Title = "Auto Queue", Icon = "users" })
 
-queueTab:Section({ Title = "Auto Find Match" })
+queueTab:Section({ Title = "Auto Queue" })
 
-queueTab:Toggle({
-	Title = "Auto Find Match",
-	Value = false,
-	Callback = function(v)
-		autoQueue = v
-		if v then
-			startAutoQueue()
-		else
-			queueGen += 1
-			stopWalk()
-			pcall(queueNoclipOff)
-			queueStatus = "off"
-			qlog("stopped")
-		end
+local elQueueOn = queueTab:Toggle({
+	Title = "Enable Auto Queue",
+	Value = true,
+	Callback = function(v) setCfg("queueOn", v) end,
+})
+CFG.queueOn.el = elQueueOn
+
+queueTab:Button({
+	Title = "Go Now (single run)",
+	Callback = function()
+		task.spawn(function() pcall(runOnce) end)
 	end,
 })
 
-queueTab:Dropdown({
-	Title = "Ring",
-	Value = "Auto",
+queueTab:Button({
+	Title = "Stop Walking",
+	Callback = function()
+		queueWalking = false
+		queueWaiting = false
+		queueAnchorKey = nil
+		local hum = plr.Character and plr.Character:FindFirstChildOfClass("Humanoid")
+		local hrp = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+		if hum and hrp then pcall(function() hum:MoveTo(hrp.Position) end) end
+		if not noclip then restoreNoclip() end
+		setQueueStatus("Stopped")
+	end,
+})
+
+queueTab:Section({ Title = "Options" })
+
+local elQueueMode = queueTab:Dropdown({
+	Title = "Ring Mode",
+	Value = "2v2",
 	Values = { "Auto", "1v1", "2v2", "3v3", "4v4" },
-	Callback = function(v)
-		queueMode = v
-		qlog("ring set to " .. tostring(v))
-	end,
+	Callback = function(v) setCfg("queueMode", v) end,
+})
+CFG.queueMode.el = elQueueMode
+
+local elQueueNoclip = queueTab:Toggle({
+	Title = "Noclip While Walking",
+	Value = true,
+	Callback = function(v) setCfg("queueNoclip", v) end,
+})
+CFG.queueNoclip.el = elQueueNoclip
+
+local elQueueTeleport = queueTab:Toggle({
+	Title = "Teleport If Stuck",
+	Value = true,
+	Callback = function(v) setCfg("queueTeleport", v) end,
+})
+CFG.queueTeleport.el = elQueueTeleport
+
+local elQueueAnyway = queueTab:Toggle({
+	Title = "Queue If Pads Empty",
+	Value = false,
+	Callback = function(v) setCfg("queueAnyway", v) end,
+})
+CFG.queueAnyway.el = elQueueAnyway
+
+local elQueueSpeed = queueTab:Slider({
+	Title = "Walk Speed While Queuing",
+	Value = { Min = 16, Max = 80, Default = 22, Increment = 1 },
+	Callback = function(v) setCfg("queueSpeed", tonumber(v) or 22) end,
+})
+CFG.queueSpeed.el = elQueueSpeed
+
+queueTab:Section({ Title = "Server Hop" })
+
+local elQueueHop = queueTab:Toggle({
+	Title = "Hop If Match Never Starts",
+	Value = true,
+	Callback = function(v) setCfg("queueAutoHop", v) end,
+})
+CFG.queueAutoHop.el = elQueueHop
+
+local elQueueHopTime = queueTab:Slider({
+	Title = "Hop After (seconds)",
+	Value = { Min = 1, Max = 100, Default = 20, Increment = 1 },
+	Callback = function(v) setCfg("queueHopTimeout", math.clamp(tonumber(v) or 20, 1, 100)) end,
+})
+CFG.queueHopTimeout.el = elQueueHopTime
+
+queueTab:Section({ Title = "Debug" })
+
+local elQueuePads = queueTab:Toggle({
+	Title = "Highlight Pads",
+	Value = false,
+	Callback = function(v) setCfg("queueShowPads", v) end,
+})
+CFG.queueShowPads.el = elQueuePads
+
+queuePara = queueTab:Paragraph({
+	Title = "Status",
+	Desc = "Idle",
 })
 
-queueTab:Slider({
-	Title = "Stays on Pad (seconds)",
-	Value = { Min = 1, Max = 30, Default = 5, Increment = 1 },
-	Callback = function(v) queueStay = tonumber(v) or 5 end,
+hopPara = queueTab:Paragraph({
+	Title = "Hop timer",
+	Desc = "—",
 })
 
-queueTab:Section({ Title = "Manual" })
-
-queueTab:Button({
-	Title = "Queue Once",
-	Callback = function()
-		if autoQueue then return end
-		task.spawn(function()
-			autoQueue = true
-			local ok, waitTime = pcall(queueTick)
-			if not ok then queueStatus = "error: " .. tostring(waitTime) end
-			autoQueue = false
-		end)
-	end,
+queueTab:Paragraph({
+	Title = "How it works",
+	Desc = "Each pad has a slot count from its ring name (2v2 = 2 per pad). If your pad is full it moves you to the other pad of the same ring, then to another ring with a free slot. With Hop If Match Never Starts on, it hops out if no match begins in the chosen time.",
 })
-
-queueTab:Button({
-	Title = "Show Queue Pads Found",
-	Callback = function()
-		padCacheAt = 0
-		local pads = padsOnMap()
-		if #pads == 0 then
-			queueStatus = "no pads found"
-			qlog("no pad-like parts in Workspace")
-			return
-		end
-		local lines = {}
-		for i, pad in ipairs(pads) do
-			local s = pad.part and pad.part.Size or Vector3.new()
-			table.insert(lines, ("%d: %s %s size %.0fx%.0f"):format(
-				i, pad.part and pad.part.Name or "?", tostring(pad.pos), s.X, s.Z
-			))
-		end
-		queueStatus = lines[1]
-		qlog(table.concat(lines, " || "))
-	end,
-})
-
-queueTab:Section({ Title = "Status" })
-
-local queuePara = queueTab:Paragraph({
-	Title = "State",
-	Desc = "Off.",
-})
-
-task.spawn(function()
-	while ALIVE do
-		task.wait(0.25)
-		pcall(function()
-			if queuePara and queuePara.SetDesc then
-				queuePara:SetDesc((autoQueue and "Status: " or "Off. Last: ") .. queueStatus
-					.. "   |   " .. queueMode)
-			end
-		end)
-	end
-end)
 
 local miscTab = Window:Tab({ Title = "Misc", Icon = "wrench" })
 
 miscTab:Section({ Title = "Auto Booster" })
 
-miscTab:Toggle({
+reg("autoBooster", function(v)
+	getgenv().AUTO_BOOSTER = v
+	if v then
+		task.spawn(function()
+			while ALIVE and getgenv().AUTO_BOOSTER do
+				pcall(function()
+					local code = getgenv().AUTO_BOOSTER_CODE or "B2X"
+					useBooster(code)
+				end)
+				task.wait(5)
+			end
+		end)
+	end
+end, nil, false)
+
+reg("boosterCode", function(v) getgenv().AUTO_BOOSTER_CODE = v end, nil, "B2X")
+
+getgenv().AUTO_BOOSTER_CODE = "B2X"
+
+local elAutoBooster = miscTab:Toggle({
 	Title = "Auto Booster",
 	Value = false,
-	Callback = function(v)
-		getgenv().AUTO_BOOSTER = v
-		if v then
-			task.spawn(function()
-				while ALIVE and getgenv().AUTO_BOOSTER do
-					pcall(function()
-						local code = getgenv().AUTO_BOOSTER_CODE or "B2X"
-						useBooster(code)
-					end)
-					task.wait(5)
-				end
-			end)
-		end
-	end,
+	Callback = function(v) setCfg("autoBooster", v) end,
 })
+CFG.autoBooster.el = elAutoBooster
 
-miscTab:Dropdown({
+local elBoosterCode = miscTab:Dropdown({
 	Title = "Booster Multiplier",
 	Value = "2x",
 	Values = { "2x", "5x", "10x", "50x" },
 	Callback = function(v)
 		local map = { ["2x"] = "B2X", ["5x"] = "B5X", ["10x"] = "B10X", ["50x"] = "B50X" }
-		getgenv().AUTO_BOOSTER_CODE = map[v] or "B2X"
+		setCfg("boosterCode", map[v] or "B2X")
 	end,
 })
+CFG.boosterCode.el = elBoosterCode
+
+-- ===================== AUTO EXECUTE =====================
+local AUTOEXEC_DIR = "Knxy_AutoExec"
+local AUTOEXEC_FILE = AUTOEXEC_DIR .. "/mvsd_knxy.lua"
+local autoExecOn = true
+local autoExecPara = nil
+local autoExecArmed = false
+
+local function setAutoExecStatus(t)
+	if autoExecPara and autoExecPara.SetDesc then
+		pcall(function() autoExecPara:SetDesc(t) end)
+	end
+end
+
+local function fsApiOk()
+	return type(writefile) == "function" and type(readfile) == "function"
+		and type(isfile) == "function" and type(isfolder) == "function"
+		and type(makefolder) == "function"
+end
+
+local function currentSource()
+	local s = getgenv().mvsd_source
+	if type(s) == "string" and #s > 500 then return s end
+	local ok, f = pcall(function() return readfile(AUTOEXEC_FILE) end)
+	if ok and type(f) == "string" and #f > 500 then return f end
+	return nil
+end
+
+local function saveAutoExecFile()
+	if not fsApiOk() then return false, "executor has no file API" end
+	local src = currentSource()
+	if not src then return false, "source not captured yet" end
+	local ok = pcall(function()
+		if not isfolder(AUTOEXEC_DIR) then makefolder(AUTOEXEC_DIR) end
+		writefile(AUTOEXEC_FILE, src)
+	end)
+	if not ok then return false, "write failed" end
+	getgenv().mvsd_source = src
+	return true, "saved"
+end
+
+local function getQot()
+	local q = rawget(getgenv(), "queue_on_teleport")
+	if type(q) == "function" then return q end
+	local ok, g = pcall(function() return queue_on_teleport end)
+	if ok and type(g) == "function" then return g end
+	return nil
+end
+
+local function armAutoExec()
+	local qot = getQot()
+	if not qot then return false, "no queue_on_teleport" end
+
+	local code = table.concat({
+		'if not game:IsLoaded() then game.Loaded:Wait() end',
+		'task.wait()',
+		'pcall(function() if getgenv().Knxy_Unload then getgenv().Knxy_Unload() end end)',
+		'task.wait(0.2)',
+		'local okF, src = pcall(readfile, "' .. AUTOEXEC_FILE .. '")',
+		'if not okF or type(src) ~= "string" or #src < 500 then return end',
+		'local fn = loadstring(src)',
+		'if fn then pcall(fn) end',
+	}, "\n")
+
+	local ok = pcall(qot, code)
+	autoExecArmed = ok
+	return ok, ok and "armed" or "queue_on_teleport failed"
+end
+
+local function reexecNow()
+	local ok, res = pcall(function() return readfile(AUTOEXEC_FILE) end)
+	if not ok or type(res) ~= "string" or #res < 500 then
+		return false, "file missing"
+	end
+	task.spawn(function()
+		if getgenv().Knxy_Unload then pcall(getgenv().Knxy_Unload) end
+		task.wait(0.3)
+		local f, err = loadstring(res)
+		if not f then warn("[Knxy] re-exec parse: " .. tostring(err)) return end
+		pcall(f)
+	end)
+	return true
+end
 
 miscTab:Section({ Title = "Auto Execute" })
 
@@ -2407,38 +2658,52 @@ miscTab:Toggle({
 	Title = "Auto Execute (Survive Teleport)",
 	Value = true,
 	Callback = function(v)
+		autoExecOn = v
 		if v then
-			pcall(function()
-				if not writefile or not isfolder then return end
-				if SCRIPT_SOURCE == "" then return end
-				if not isfolder("Knxy_AutoExec") then makefolder("Knxy_AutoExec") end
-				writefile("Knxy_AutoExec/mvsd_knxy.lua", SCRIPT_SOURCE)
-			end)
+			local okSave, err = saveAutoExecFile()
+			if not okSave then
+				setAutoExecStatus("Not armed: " .. tostring(err))
+				return
+			end
+			local okArm, why = armAutoExec()
+			if okArm then
+				setAutoExecStatus("Armed — re-executes instantly after teleport")
+			else
+				setAutoExecStatus("File saved — " .. tostring(why) .. ", use executor autoexec folder")
+			end
 		else
 			pcall(function()
-				if isfile and isfile("Knxy_AutoExec/mvsd_knxy.lua") then
-					delfile("Knxy_AutoExec/mvsd_knxy.lua")
-				end
+				if fsApiOk() and isfile(AUTOEXEC_FILE) then delfile(AUTOEXEC_FILE) end
 			end)
+			autoExecArmed = false
+			setAutoExecStatus("Disabled")
 		end
 	end,
 })
 
-miscTab:Slider({
-	Title = "Re-execute delay (seconds)",
-	Value = { Min = 1, Max = 10, Default = 3, Increment = 1 },
-	Callback = function(v) autoExecDelay = tonumber(v) or 3 end,
+miscTab:Button({
+	Title = "Re-execute Now",
+	Callback = function()
+		local ok, err = reexecNow()
+		if not ok then setAutoExecStatus("Re-execute failed: " .. tostring(err)) end
+	end,
+})
+
+autoExecPara = miscTab:Paragraph({
+	Title = "Auto Execute status",
+	Desc = "Starting…",
 })
 
 miscTab:Section({ Title = "Anti AFK" })
 
-miscTab:Toggle({
+reg("antiAfk", function(v) getgenv().ANTI_AFK = v end, nil, true)
+
+local elAntiAfk = miscTab:Toggle({
 	Title = "Anti AFK",
 	Value = true,
-	Callback = function(v)
-		getgenv().ANTI_AFK = v
-	end,
+	Callback = function(v) setCfg("antiAfk", v) end,
 })
+CFG.antiAfk.el = elAntiAfk
 
 task.spawn(function()
 	local VU = game:GetService("VirtualUser")
@@ -2466,9 +2731,319 @@ miscTab:Colorpicker({
 })
 
 task.spawn(function()
+	task.wait(1.5)
+	if not ALIVE then return end
+	if not fsApiOk() then
+		setAutoExecStatus("Executor has no file API — disabled")
+		return
+	end
+	local ok, err = saveAutoExecFile()
+	if not ok then
+		setAutoExecStatus("Not saved: " .. tostring(err))
+		return
+	end
+	if autoExecOn then
+		local okArm, why = armAutoExec()
+		if okArm then
+			setAutoExecStatus("Armed — re-executes instantly after teleport")
+		else
+			setAutoExecStatus("File saved — " .. tostring(why))
+		end
+	else
+		setAutoExecStatus("File saved (toggle off)")
+	end
+end)
+
+-- ===================== CONFIG TAB =====================
+local CFG_DIR = "Knxy_Configs"
+local AUTOLOAD_FILE = CFG_DIR .. "/_autoload.txt"
+
+local selectedConfig = nil
+local loadedConfig = nil
+local autoLoadConfig = nil
+local cfgStatusPara = nil
+local cfgDropdown = nil
+local nameInput = nil
+
+local function setCfgStatus()
+	if not cfgStatusPara or not cfgStatusPara.SetDesc then return end
+	local autoTxt = autoLoadConfig and ("Auto Load: " .. autoLoadConfig) or "Auto Load: none"
+	local loadTxt = loadedConfig and ("Loaded: " .. loadedConfig) or "Loaded: none"
+	pcall(function() cfgStatusPara:SetDesc(autoTxt .. "  |  " .. loadTxt) end)
+end
+
+local function cfgFsOk()
+	return fsApiOk() and type(delfile) == "function" and type(listfiles) == "function"
+end
+
+local function safeName(name)
+	if type(name) ~= "string" then return nil end
+	name = name:gsub("^%s+", ""):gsub("%s+$", "")
+	if name == "" then return nil end
+	name = name:gsub("[^%w_%- ]", "")
+	if name == "" then return nil end
+	return name
+end
+
+local function cfgPath(name)
+	return CFG_DIR .. "/" .. name .. ".json"
+end
+
+local function ensureCfgDir()
+	if not cfgFsOk() then return false end
+	pcall(function()
+		if not isfolder(CFG_DIR) then makefolder(CFG_DIR) end
+	end)
+	return true
+end
+
+local function listConfigs()
+	local out = {}
+	if not cfgFsOk() then return out end
+	local ok, files = pcall(function() return listfiles(CFG_DIR) end)
+	if not ok or type(files) ~= "table" then return out end
+	for _, f in ipairs(files) do
+		local n = tostring(f):match("([^/\\]+)%.json$")
+		if n then table.insert(out, n) end
+	end
+	table.sort(out)
+	return out
+end
+
+local function refreshCfgList(keep)
+	local list = listConfigs()
+	if #list == 0 then
+		list = { "—" }
+	end
+	if cfgDropdown then
+		local ok = pcall(function() cfgDropdown:Refresh(list) end)
+		if not ok then
+			pcall(function() cfgDropdown:Set(list[1]) end)
+		end
+	end
+	if keep and selectedConfig then
+		pcall(function() cfgDropdown:Set(selectedConfig) end)
+	elseif selectedConfig and not table.find(list, selectedConfig) then
+		selectedConfig = nil
+	end
+	setCfgStatus()
+end
+
+local function serializeConfig()
+	local t = {}
+	for key, e in pairs(CFG) do
+		local v = e.value
+		if type(v) == "Color3" then
+			t[key] = { math.round(v.R * 255), math.round(v.G * 255), math.round(v.B * 255) }
+		elseif type(v) == "boolean" or type(v) == "number" or type(v) == "string" then
+			t[key] = v
+		end
+	end
+	return t
+end
+
+local function applyConfig(data)
+	if type(data) ~= "table" then return false, "bad config" end
+	for key, value in pairs(data) do
+		local e = CFG[key]
+		if e then
+			local v = value
+			if type(value) == "table" and (type(e.value) == "Color3" or key:find("olor")) then
+				v = Color3.fromRGB(value[1] or 255, value[2] or 255, value[3] or 255)
+			end
+			e.value = v
+			if e.el then
+				pcall(function() e.el:Set(v) end)
+			end
+			pcall(e.apply, v)
+		end
+	end
+	return true
+end
+
+local function loadConfig(name)
+	if not name or name == "—" then return false, "no config selected" end
+	local ok, raw = pcall(function() return readfile(cfgPath(name)) end)
+	if not ok or type(raw) ~= "string" then return false, "file unreadable" end
+	local okD, data = pcall(function() return HttpService:JSONDecode(raw) end)
+	if not okD or type(data) ~= "table" then return false, "invalid config" end
+	local okA, err = applyConfig(data)
+	if not okA then return false, err end
+	loadedConfig = name
+	setCfgStatus()
+	return true
+end
+
+local function writeAutoLoad(name)
+	if not ensureCfgDir() then return false end
+	pcall(function() writefile(AUTOLOAD_FILE, name or "") end)
+	autoLoadConfig = name
+	setCfgStatus()
+	return true
+end
+
+local cfgTab = Window:Tab({ Title = "Config", Icon = "save" })
+
+cfgTab:Section({ Title = "Create" })
+
+local inputOk = pcall(function()
+	nameInput = cfgTab:Input({
+		Title = "Config Name",
+		Value = "",
+		Placeholder = "type a name…",
+	})
+end)
+if not inputOk then nameInput = nil end
+
+local function readName()
+	if not nameInput then return nil end
+	local ok, v = pcall(function() return nameInput:Get() end)
+	if not ok then
+		local ok2, d = pcall(function() return nameInput.Value end)
+		if ok2 then v = d end
+	end
+	return safeName(v)
+end
+
+cfgTab:Button({
+	Title = "Create Config",
+	Callback = function()
+		local name = readName()
+		if not name then
+			setCfgStatus()
+			if cfgStatusPara and cfgStatusPara.SetDesc then
+				pcall(function() cfgStatusPara:SetDesc("Enter a valid name first") end)
+			end
+			return
+		end
+		if not ensureCfgDir() then
+			pcall(function() cfgStatusPara:SetDesc("No file API available") end)
+			return
+		end
+		local ok = pcall(function() writefile(cfgPath(name), HttpService:JSONEncode(serializeConfig())) end)
+		if ok then
+			selectedConfig = name
+			refreshCfgList(true)
+			loadedConfig = name
+			setCfgStatus()
+		end
+	end,
+})
+
+cfgTab:Section({ Title = "Saved Configs" })
+
+cfgDropdown = cfgTab:Dropdown({
+	Title = "Select Config",
+	Value = "—",
+	Values = { "—" },
+	Callback = function(v) selectedConfig = v end,
+})
+
+cfgTab:Button({
+	Title = "Load Selected Config",
+	Callback = function()
+		local ok, err = loadConfig(selectedConfig)
+		if not ok and cfgStatusPara and cfgStatusPara.SetDesc then
+			pcall(function() cfgStatusPara:SetDesc("Load failed: " .. tostring(err)) end)
+		end
+	end,
+})
+
+cfgTab:Button({
+	Title = "Delete Selected Config",
+	Callback = function()
+		local name = selectedConfig
+		if not name or name == "—" then return end
+		pcall(function()
+			if cfgFsOk() and isfile(cfgPath(name)) then delfile(cfgPath(name)) end
+		end)
+		if autoLoadConfig == name then
+			pcall(function() writeAutoLoad(nil) end)
+			writeAutoLoad(nil)
+		end
+		if loadedConfig == name then loadedConfig = nil end
+		selectedConfig = nil
+		refreshCfgList()
+		setCfgStatus()
+	end,
+})
+
+cfgTab:Section({ Title = "Auto Load" })
+
+cfgTab:Button({
+	Title = "Save Current As Auto Load",
+	Callback = function()
+		local name = readName() or selectedConfig
+		name = safeName(name)
+		if not name then
+			pcall(function() cfgStatusPara:SetDesc("Enter a name or select a config") end)
+			return
+		end
+		if not ensureCfgDir() then return end
+		local ok = pcall(function() writefile(cfgPath(name), HttpService:JSONEncode(serializeConfig())) end)
+		if not ok then return end
+		writeAutoLoad(name)
+		selectedConfig = name
+		loadedConfig = name
+		refreshCfgList(true)
+		setCfgStatus()
+	end,
+})
+
+cfgTab:Button({
+	Title = "Reset Auto Load",
+	Callback = function()
+		writeAutoLoad(nil)
+		pcall(function()
+			if cfgFsOk() and isfile(AUTOLOAD_FILE) then delfile(AUTOLOAD_FILE) end
+		end)
+		setCfgStatus()
+	end,
+})
+
+cfgTab:Button({
+	Title = "Refresh List",
+	Callback = function() refreshCfgList() end,
+})
+
+cfgTab:Section({ Title = "Status" })
+
+cfgStatusPara = cfgTab:Paragraph({
+	Title = "Config status",
+	Desc = "Auto Load: none  |  Loaded: none",
+})
+
+cfgTab:Paragraph({
+	Title = "Note",
+	Desc = "Configs store every toggle, slider and color above. Auto Load re-applies on script start; reset it anytime.",
+})
+
+-- startup: apply autoload + build list
+task.spawn(function()
+	task.wait(1.2)
+	if not ALIVE then return end
+	if cfgFsOk() then
+		local ok, raw = pcall(function()
+			if isfile(AUTOLOAD_FILE) then return readfile(AUTOLOAD_FILE) end
+		end)
+		if ok and type(raw) == "string" then
+			local nm = safeName(raw)
+			if nm then
+				autoLoadConfig = nm
+				if isfile(cfgPath(nm)) then
+					pcall(loadConfig, nm)
+				end
+			end
+		end
+	end
+	refreshCfgList()
+	setCfgStatus()
+end)
+
+task.spawn(function()
 	while ALIVE do
 		task.wait(0.1)
-		if speedOn then
+		if speedOn and not queueWalking then
 			local h = plr.Character and plr.Character:FindFirstChildOfClass("Humanoid")
 			if h and h.WalkSpeed ~= walkSpeed then h.WalkSpeed = walkSpeed end
 		end
@@ -2478,7 +3053,7 @@ end)
 task.spawn(function()
 	while ALIVE do
 		task.wait(0.1)
-		if noclip then applyNoclip() end
+		if noclip or queueWalking then applyNoclip() end
 	end
 end)
 
@@ -2533,17 +3108,20 @@ getgenv().Knxy_Unload = function()
 	autoShot = false
 	killAura = false
 	autoTradeAll = false
-	autoQueue = false
-	queueGen += 1
-	pcall(stopWalk)
-	pcall(queueNoclipOff)
+	queueOn = false
+	queueWalking = false
+	queueWaiting = false
+	queueHopping = false
+	queueAnchorKey = nil
+	autoExecOn = false
 
 	for _, c in ipairs(CONNS) do
 		pcall(function() c:Disconnect() end)
 	end
 	CONNS = {}
 
-	pcall(function() clearAllEsp() end)
+	pcall(clearPadMarks)
+	pcall(clearAllEsp)
 	pcall(function() espGui:Destroy() end)
 	pcall(restoreNoclip)
 	pcall(function() applyFullbright(false) end)
