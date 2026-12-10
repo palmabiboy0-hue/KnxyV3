@@ -1212,7 +1212,6 @@ local function serverHopMostPlayers()
 				if s.id and s.id ~= game.JobId and not seen[s.id]
 					and type(s.playing) == "number" and type(s.maxPlayers) == "number" then
 					seen[s.id] = true
-					-- only servers that actually have a crowd
 					if s.playing >= HOP_MIN_PLAYERS then
 						if s.playing < s.maxPlayers then
 							table.insert(open, s)
@@ -1228,7 +1227,6 @@ local function serverHopMostPlayers()
 		end
 	until cursor == "" or pages >= HOP_MAX_PAGES
 
-	-- prefer servers that still have a free slot
 	local pool = (#open > 0) and open or full
 	if #pool == 0 then
 		pcall(function() TeleportService:Teleport(placeId, plr) end)
@@ -1263,7 +1261,7 @@ local queueNoclip = true
 local queueTeleport = true
 local queueAnyway = false
 local queueShowPads = false
-local queueSpeed = 22
+local queueSpeed = 16
 local queueMode = "2v2"
 local queueWalking = false
 local queueWaiting = false
@@ -1281,7 +1279,7 @@ local PAD_KEYWORDS = { "pad", "queue", "plate", "podium", "platform", "circle", 
 local CLUSTER_JOIN = 14
 local ARRIVE_DIST = 3.5
 local WALK_TIMEOUT = 25
-local RETRY_COOLDOWN = 1
+local ERROR_COOLDOWN = 0.2
 local HOP_RETRY = 12
 
 local function setQueueStatus(t)
@@ -1538,6 +1536,7 @@ local function partnerHasPlayers(pads, pad)
 	return false
 end
 
+-- selected match is a hard target: always walk to it, even if the pad is empty
 local function choosePad()
 	local myR = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
 	if not myR then return nil, "No character" end
@@ -1550,6 +1549,8 @@ local function choosePad()
 		return nil, "No pads detected (" .. queueMode .. ")"
 	end
 
+	local forced = queueMode ~= "Auto"
+
 	local mine = nil
 	for _, pd in ipairs(pads) do
 		if pd.selfOn then
@@ -1559,23 +1560,27 @@ local function choosePad()
 	end
 
 	if mine and not mine.full then
-		if mine.occupants > 0 then
-			return mine, "On pad — waiting for match"
+		if forced then
+			return mine, "On pad — waiting for match (" .. mine.mode .. ")"
 		end
-		if partnerHasPlayers(pads, mine) then
+		if mine.occupants > 0 or partnerHasPlayers(pads, mine) then
 			return mine, "On pad — waiting for match"
 		end
 		return mine, "On pad — waiting for partner"
 	end
 
-	local best, bestDist = nil, math.huge
+	local best, bestScore = nil, math.huge
 	for _, pd in ipairs(pads) do
 		if not pd.selfOn and not pd.full then
-			local usable = pd.occupants > 0 or partnerHasPlayers(pads, pd)
-			if usable then
+			local paired = pd.occupants > 0 or partnerHasPlayers(pads, pd)
+			if forced or paired or queueAnyway then
 				local d = (pd.cl.flatPos - myFlat).Magnitude
-				if d < bestDist then
-					best, bestDist = pd, d
+				local score = d
+				if not forced and not paired then
+					score += 500
+				end
+				if score < bestScore then
+					best, bestScore = pd, score
 				end
 			end
 		end
@@ -1583,36 +1588,13 @@ local function choosePad()
 
 	if best then
 		if mine then
-			return best, "My pad is full — switching (" .. best.mode .. ")"
+			return best, "Pad full — switching (" .. best.mode .. ")"
 		end
-		return best, "Walking to free pad (" .. best.mode .. ")"
-	end
-
-	if mine and mine.full then
-		for _, pd in ipairs(pads) do
-			if pd.ring == mine.ring and not pd.full and not pd.selfOn then
-				return pd, "Side full — other pad (" .. pd.mode .. ")"
-			end
-		end
+		return best, "Walking to pad (" .. best.mode .. ")"
 	end
 
 	if mine then return mine, "On pad — waiting" end
-
-	if queueAnyway then
-		local nearest, nd = nil, math.huge
-		for _, pd in ipairs(pads) do
-			if not pd.occupied then
-				local d = (pd.cl.flatPos - myFlat).Magnitude
-				if d < nd then
-					nd, nearest = d, pd
-				end
-			end
-		end
-		if nearest then return nearest, "Goto nearest pad (empty)" end
-		return nil, "All pads taken"
-	end
-
-	return nil, "Nobody standing on a pad"
+	return nil, "No free pad"
 end
 
 local function walkTo(pd)
@@ -1636,7 +1618,7 @@ local function walkTo(pd)
 		if dist > 6 and (#padOccupants(pd.cl) + 1) > pd.cap then return false, "pad filled" end
 
 		if queueNoclip then applyNoclip() end
-		if queueSpeed > 0 then hum.WalkSpeed = queueSpeed end
+		hum.WalkSpeed = queueSpeed
 		hum:MoveTo(spot)
 
 		task.wait(0.2)
@@ -1763,9 +1745,9 @@ local function markPads()
 end
 
 task.spawn(function()
-	local nextTry = 0
+	local busyUntil = 0
 	while ALIVE do
-		task.wait(0.45)
+		task.wait(0.1)
 		if not queueOn then
 			queueWaiting = false
 			if queueWalking then finishWalk() end
@@ -1775,11 +1757,11 @@ task.spawn(function()
 			if queueWalking then finishWalk() end
 			setQueueStatus("In match — standing by")
 			markPads()
-		elseif not queueWalking and not queueHopping and os.clock() >= nextTry then
+		elseif not queueWalking and not queueHopping and os.clock() >= busyUntil then
 			local ok, err = pcall(runOnce)
 			if not ok then
 				setQueueStatus("Error: " .. tostring(err))
-				nextTry = os.clock() + RETRY_COOLDOWN
+				busyUntil = os.clock() + ERROR_COOLDOWN
 			end
 			markPads()
 		end
@@ -2391,7 +2373,10 @@ espTab:Paragraph({
 -- AUTO QUEUE TAB
 reg("queueOn", function(v)
 	queueOn = v
-	if not v then
+	if v then
+		-- start moving immediately, no pre-walk pause
+		task.spawn(function() pcall(runOnce) end)
+	else
 		queueWalking = false
 		queueWaiting = false
 		queueAnchorKey = nil
@@ -2404,6 +2389,7 @@ end, nil, true)
 reg("queueMode", function(v)
 	queueMode = v
 	queueAnchorKey = nil
+	task.spawn(function() pcall(runOnce) end)
 end, nil, "2v2")
 
 reg("queueNoclip", function(v)
@@ -2413,7 +2399,7 @@ end, nil, true)
 
 reg("queueTeleport", function(v) queueTeleport = v end, nil, true)
 reg("queueAnyway", function(v) queueAnyway = v end, nil, false)
-reg("queueSpeed", function(v) queueSpeed = tonumber(v) or 22 end, nil, 22)
+reg("queueSpeed", function(v) queueSpeed = tonumber(v) or 16 end, nil, 16)
 
 reg("queueAutoHop", function(v)
 	queueAutoHop = v
@@ -2484,16 +2470,16 @@ local elQueueTeleport = queueTab:Toggle({
 CFG.queueTeleport.el = elQueueTeleport
 
 local elQueueAnyway = queueTab:Toggle({
-	Title = "Queue If Pads Empty",
+	Title = "Queue If Pads Empty (Auto mode)",
 	Value = false,
 	Callback = function(v) setCfg("queueAnyway", v) end,
 })
 CFG.queueAnyway.el = elQueueAnyway
 
 local elQueueSpeed = queueTab:Slider({
-	Title = "Walk Speed While Queuing",
-	Value = { Min = 16, Max = 80, Default = 22, Increment = 1 },
-	Callback = function(v) setCfg("queueSpeed", tonumber(v) or 22) end,
+	Title = "Walk Speed While Queuing (16 = normal)",
+	Value = { Min = 16, Max = 80, Default = 16, Increment = 1 },
+	Callback = function(v) setCfg("queueSpeed", tonumber(v) or 16) end,
 })
 CFG.queueSpeed.el = elQueueSpeed
 
@@ -2539,7 +2525,7 @@ hopPara = queueTab:Paragraph({
 
 queueTab:Paragraph({
 	Title = "How it works",
-	Desc = "Each pad has a slot count from its ring name (2v2 = 2 per pad). If your pad is full it moves you to the other pad of the same ring, then to another ring with a free slot. With Hop If Match Never Starts on, it hops to a 35+ player server if no match begins in the chosen time.",
+	Desc = "A selected ring mode is a hard target: the queue walks straight to that mode's pad the moment it enables, no waiting for another player. If your pad fills it moves to the other pad of that ring. Walk speed defaults to 16, the game's normal speed.",
 })
 
 local miscTab = Window:Tab({ Title = "Misc", Icon = "wrench" })
