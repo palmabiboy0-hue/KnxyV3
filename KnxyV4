@@ -1,4 +1,5 @@
 if not game:IsLoaded() then game.Loaded:Wait() end
+
 local Players = game:GetService("Players")
 local player = Players.LocalPlayer or Players.PlayerAdded:Wait()
 
@@ -89,6 +90,26 @@ local waitRoundStart = true
 local killAura = false
 local AURA_RANGE = 60
 local BALAS_POR_ENEMIGO = 1
+
+-- ===== auto lost streak / void state (declared early: used by kill loop) =====
+local lostStreakOn = false
+local lostStreakAttr = "LostStreak"
+local lostStreakMin = 10
+local lostStreakDelay = 1.5
+local voidFarming = false
+local voidAnchor = nil
+local voidOffsetY = -250
+local voidNoShootVis = true
+
+local function getStreakValue()
+	local v = plr:GetAttribute(lostStreakAttr)
+	if type(v) == "number" then return v end
+	return tonumber(v) or 0
+end
+
+local function streakReached()
+	return lostStreakOn and getStreakValue() >= lostStreakMin
+end
 
 local KILL_DELAYS = { [1] = 0.05, [2] = 0.05, [3] = 0.09, [4] = 0.21 }
 local DEFAULT_KILL_DELAY = 0.05
@@ -544,7 +565,7 @@ local function dispararEnemigo(enemigo, rem, gun, origin, delay)
 		local h = c:FindFirstChildOfClass("Humanoid")
 		if h and h.Health > 0 then
 			if verBalas then pcall(drawBullet, origin, hp.Position) end
-			if verSonido then
+			if verSonido and gun then
 				local s = gun:FindFirstChild("Fire")
 				if s and s:IsA("Sound") then s:Play() end
 			end
@@ -648,7 +669,7 @@ local function autoShotStep()
 		local h = c and c:FindFirstChildOfClass("Humanoid")
 		if hp and h and h.Health > 0 then
 			if not shotTeamCheck or not isTeammate(p) then
-				if not wallCheck or hasLineOfSight(origin, hp.Position) then
+				if not wallCheck or voidFarming or hasLineOfSight(origin, hp.Position) then
 					if verBalas then pcall(drawBullet, origin, hp.Position) end
 					if verSonido then
 						local s = gun:FindFirstChild("Fire")
@@ -729,7 +750,7 @@ end
 task.spawn(function()
 	while ALIVE do
 		local busy = false
-		if matchLive() then
+		if matchLive() and not voidFarming then
 			if killAura then
 				pcall(killAll, AURA_RANGE)
 				busy = true
@@ -1277,10 +1298,14 @@ local hopPara = nil
 
 local PAD_KEYWORDS = { "pad", "queue", "plate", "podium", "platform", "circle", "ready", "slot", "spawn" }
 local CLUSTER_JOIN = 14
-local ARRIVE_DIST = 3.5
-local WALK_TIMEOUT = 25
+local WALK_TIMEOUT = 20
 local ERROR_COOLDOWN = 0.2
 local HOP_RETRY = 12
+
+-- precision tuning
+local TELEPORT_SNAP_DIST = 16   -- teleport onto the pad once this close
+local SNAP_HEIGHT = 3.2         -- HRP height above the pad surface
+local STAY_FRACTION = 0.55      -- how much of the pad radius counts as "on pad"
 
 local function setQueueStatus(t)
 	if queueStatusTxt == t then return end
@@ -1302,6 +1327,17 @@ end
 
 local function flatPos(v)
 	return Vector3.new(v.X, 0, v.Z)
+end
+
+local function onPadDist(half)
+	return math.clamp(half * STAY_FRACTION, 1, 3)
+end
+
+local function isStandingOn(hrp, cl)
+	if not hrp then return false end
+	local rel = hrp.Position - cl.center
+	local flat = Vector2.new(rel.X, rel.Z).Magnitude
+	return flat <= onPadDist(cl.half) and rel.Y >= -5 and rel.Y <= 12
 end
 
 local function getDuelGroup()
@@ -1484,6 +1520,30 @@ local function padOccupants(cl)
 	return out
 end
 
+-- exact pad surface height under the centre (falls back to cluster top)
+local function padSurfaceY(cl)
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Include
+	params.FilterDescendantsInstances = cl.parts
+	params.IgnoreWater = true
+	local from = Vector3.new(cl.center.X, cl.top + 8, cl.center.Z)
+	local hit = Workspace:Raycast(from, Vector3.new(0, -40, 0), params)
+	if hit then return hit.Position.Y end
+	return cl.top
+end
+
+-- put the character dead centre on the pad and kill the sliding momentum
+local function snapToPad(pd)
+	local char = plr.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	if not hrp then return false end
+	local y = padSurfaceY(pd.cl)
+	hrp.AssemblyLinearVelocity = Vector3.zero
+	hrp.AssemblyAngularVelocity = Vector3.zero
+	hrp.CFrame = CFrame.new(Vector3.new(pd.cl.flatPos.X, y + SNAP_HEIGHT, pd.cl.flatPos.Z))
+	return true
+end
+
 local function scanPads()
 	local out = {}
 	local rings = collectRings()
@@ -1497,11 +1557,7 @@ local function scanPads()
 
 		for _, cl in ipairs(ringPads(ring)) do
 			local occ = padOccupants(cl)
-			local selfOn = false
-			if myR then
-				local rel = myR.Position - cl.center
-				selfOn = Vector2.new(rel.X, rel.Z).Magnitude <= cl.half + 3 and rel.Y >= -6 and rel.Y <= 12
-			end
+			local selfOn = isStandingOn(myR, cl)
 
 			local count = #occ + (selfOn and 1 or 0)
 
@@ -1598,10 +1654,10 @@ local function choosePad()
 end
 
 local function walkTo(pd)
-	local spot = Vector3.new(pd.cl.flatPos.X, pd.cl.top + 1, pd.cl.flatPos.Z)
+	local spot = Vector3.new(pd.cl.flatPos.X, pd.cl.top + 3, pd.cl.flatPos.Z)
 	local started = os.clock()
-	local lastPos = nil
-	local lastMove = os.clock()
+	local lastPos, lastMove = nil, os.clock()
+	local triedSnap = false
 
 	while ALIVE and queueOn do
 		if matchLive() then return false, "matched" end
@@ -1612,28 +1668,46 @@ local function walkTo(pd)
 		local hrp = char and char:FindFirstChild("HumanoidRootPart")
 		if not (hum and hrp and hum.Health > 0) then return false, "no character" end
 
-		local dist = (flatPos(hrp.Position) - pd.cl.flatPos).Magnitude
-		if dist <= ARRIVE_DIST then return true, "arrived" end
+		-- already exactly on the pad -> snap to be sure and stop
+		if isStandingOn(hrp, pd.cl) then
+			snapToPad(pd)
+			return true, "arrived"
+		end
 
+		local dist = (flatPos(hrp.Position) - pd.cl.flatPos).Magnitude
 		if dist > 6 and (#padOccupants(pd.cl) + 1) > pd.cap then return false, "pad filled" end
 
 		if queueNoclip then applyNoclip() end
 		hum.WalkSpeed = queueSpeed
-		hum:MoveTo(spot)
 
-		task.wait(0.2)
+		-- close enough: teleport directly to the pad centre (no more edge misses)
+		if dist <= TELEPORT_SNAP_DIST and not triedSnap then
+			triedSnap = true
+			if snapToPad(pd) then
+				task.wait(0.2)
+				local r2 = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+				if isStandingOn(r2, pd.cl) then
+					snapToPad(pd)
+					return true, "arrived"
+				end
+			end
+			continue
+		end
+
+		hum:MoveTo(spot)
+		task.wait(0.15)
 
 		hrp = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
 		if not hrp then return false, "died" end
 
 		local cur = flatPos(hrp.Position)
-		if not lastPos or (cur - lastPos).Magnitude > 0.5 then
+		if not lastPos or (cur - lastPos).Magnitude > 0.4 then
 			lastPos = cur
 			lastMove = os.clock()
-		elseif queueTeleport and os.clock() - lastMove >= 1.2 and dist > 6 then
-			hrp.CFrame = CFrame.new(spot + Vector3.new(0, 4, 0))
+		elseif queueTeleport and os.clock() - lastMove >= 0.9 and dist > 3 then
+			snapToPad(pd)
 			lastMove = os.clock()
-			task.wait(0.4)
+			task.wait(0.25)
 		end
 	end
 	return false, "stopped"
@@ -1648,6 +1722,26 @@ local function finishWalk()
 	if hum and hrp then
 		pcall(function() hum:MoveTo(hrp.Position) end)
 		hum.WalkSpeed = speedOn and walkSpeed or 16
+	end
+end
+
+-- keeps the character glued to the middle of the pad while waiting
+local function stayOnPad(pd)
+	if not queueOn or matchLive() then return end
+	local char = plr.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not hrp then return end
+
+	local rel = hrp.Position - pd.cl.center
+	local flat = Vector2.new(rel.X, rel.Z).Magnitude
+	local limit = onPadDist(pd.cl)
+
+	if flat > limit * 0.7 or rel.Y < -5 or rel.Y > 12 then
+		snapToPad(pd)
+		if hum then pcall(function() hum:MoveTo(hrp.Position) end) end
+	elseif hum and hum.WalkSpeed ~= queueSpeed then
+		hum.WalkSpeed = queueSpeed
 	end
 end
 
@@ -1666,6 +1760,7 @@ local function runOnce()
 
 	if target.selfOn then
 		queueWaiting = true
+		stayOnPad(target)
 		finishWalk()
 		return
 	end
@@ -1681,6 +1776,7 @@ local function runOnce()
 		setQueueStatus("Stopped")
 	elseif arrived then
 		queueWaiting = true
+		stayOnPad(target)
 		setQueueStatus("On pad — waiting for match")
 	else
 		setQueueStatus("Retrying…")
@@ -2525,7 +2621,284 @@ hopPara = queueTab:Paragraph({
 
 queueTab:Paragraph({
 	Title = "How it works",
-	Desc = "A selected ring mode is a hard target: the queue walks straight to that mode's pad the moment it enables, no waiting for another player. If your pad fills it moves to the other pad of that ring. Walk speed defaults to 16, the game's normal speed.",
+	Desc = "A selected ring mode is a hard target: the queue walks straight to that mode's pad the moment it enables, no waiting for another player. Within ~16 studs it snaps dead centre onto the pad and keeps re-snapping while it waits, so it can't slide off. If your pad fills it moves to the other pad of that ring.",
+})
+
+-- ===================== VOID FARM (AUTO LOST STREAK) =====================
+local function getDamageRemote()
+	local rem = getRemote()
+	if rem then return rem end
+	local r = RS:FindFirstChild("Remotes")
+	if not r then return nil end
+	for _, d in ipairs(r:GetDescendants()) do
+		if d:IsA("RemoteEvent") then
+			local n = d.Name:lower()
+			if n:find("shoot") or n:find("damage") or n:find("hit") or n:find("attack") then
+				return d
+			end
+		end
+	end
+	return nil
+end
+
+local function enterVoid()
+	local char = plr.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	if not hrp then return false end
+	if not matchLive() then return false end
+
+	voidAnchor = Vector3.new(hrp.Position.X, hrp.Position.Y + voidOffsetY, hrp.Position.Z)
+	hrp.AssemblyLinearVelocity = Vector3.zero
+	hrp.AssemblyAngularVelocity = Vector3.zero
+	hrp.CFrame = CFrame.new(voidAnchor)
+	voidFarming = true
+
+	if not getHeldGun() then task.spawn(function() pcall(autoEquipGun, 1.5) end) end
+	return true
+end
+
+local function exitVoid()
+	voidFarming = false
+	voidAnchor = nil
+end
+
+-- freeze: keep the character parked in the void (also recovers from a death/respawn)
+task.spawn(function()
+	while ALIVE do
+		task.wait(0.15)
+		if voidFarming then
+			if not matchLive() then
+				exitVoid()
+				continue
+			end
+			local char = plr.Character
+			local hrp = char and char:FindFirstChild("HumanoidRootPart")
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			if hrp and hum and hum.Health > 0 and voidAnchor then
+				if (hrp.Position - voidAnchor).Magnitude > 3 then
+					hrp.AssemblyLinearVelocity = Vector3.zero
+					hrp.AssemblyAngularVelocity = Vector3.zero
+					hrp.CFrame = CFrame.new(voidAnchor)
+				else
+					hrp.AssemblyLinearVelocity = Vector3.zero
+				end
+			end
+		end
+	end
+end)
+
+-- silent kill sweep: no bullets drawn, no line of sight needed, no gun required
+local function voidKillOnce()
+	local rem = getDamageRemote()
+	if not rem then return false end
+
+	local e = getEnemigos()
+	if #e == 0 then return false end
+
+	local myR = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+	if not myR then return false end
+	local origin = voidAnchor or myR.Position
+	local step = killDelay()
+
+	ultimoKill = 0
+	for _, en in ipairs(e) do
+		if not ALIVE or not voidFarming or not matchLive() then break end
+		local hp = en.Character and en.Character:FindFirstChild("HumanoidRootPart")
+		local h = en.Character and en.Character:FindFirstChildOfClass("Humanoid")
+		if hp and h and h.Health > 0 then
+			if not voidNoShootVis and verBalas then pcall(drawBullet, origin, hp.Position) end
+			pcall(function() rem:FireServer(origin, hp.Position, hp, hp.Position) end)
+			totalBalas = totalBalas + 1
+			ultimoKill = ultimoKill + 1
+		end
+		if step > 0 then task.wait(step) end
+	end
+	if ultimoKill > 0 then kills = kills + 1 end
+	return ultimoKill > 0
+end
+
+task.spawn(function()
+	while ALIVE do
+		task.wait(0.2)
+		if not lostStreakOn then
+			if voidFarming then exitVoid() end
+			continue
+		end
+		if not matchLive() then
+			if voidFarming then exitVoid() end
+			continue
+		end
+		if not streakReached() then
+			if voidFarming then exitVoid() end
+			continue
+		end
+
+		if not voidFarming then
+			task.wait(lostStreakDelay)
+			if ALIVE and matchLive() and streakReached() then
+				pcall(function() if queueWalking then finishWalk() end end)
+				enterVoid()
+			end
+		end
+
+		if voidFarming then
+			local ok = pcall(voidKillOnce)
+			if not ok then task.wait(0.3) end
+		end
+	end
+end)
+
+local voidTab = Window:Tab({ Title = "Void Farm", Icon = "zap" })
+
+voidTab:Section({ Title = "Auto Lost Streak" })
+
+local function detectStreakAttrs()
+	local out = {}
+	pcall(function()
+		for k in pairs(plr:GetAttributes()) do
+			local n = k:lower()
+			if n:find("streak") or n:find("loss") or n:find("lost") or n:find("lose") then
+				table.insert(out, k)
+			end
+		end
+	end)
+	for _, k in ipairs({ "LostStreak", "LoseStreak", "LossStreak", "Lost_Streak", "Streak" }) do
+		if not table.find(out, k) then table.insert(out, k) end
+	end
+	table.sort(out)
+	return out
+end
+
+reg("lostStreakOn", function(v)
+	lostStreakOn = v
+	if not v and voidFarming then exitVoid() end
+end, nil, false)
+
+reg("lostStreakAttr", function(v) lostStreakAttr = (type(v) == "string" and v ~= "") and v or "LostStreak" end, nil, "LostStreak")
+reg("lostStreakMin", function(v) lostStreakMin = math.clamp(tonumber(v) or 10, 1, 100) end, nil, 10)
+reg("lostStreakDelay", function(v) lostStreakDelay = math.clamp(tonumber(v) or 1.5, 0, 10) end, nil, 1.5)
+reg("voidOffsetY", function(v) voidOffsetY = tonumber(v) or -250 end, nil, -250)
+reg("voidNoShootVis", function(v) voidNoShootVis = v end, nil, true)
+
+local elVoidOn = voidTab:Toggle({
+	Title = "Enable Auto Lost Streak",
+	Value = false,
+	Callback = function(v) setCfg("lostStreakOn", v) end,
+})
+CFG.lostStreakOn.el = elVoidOn
+
+voidTab:Section({ Title = "Trigger" })
+
+local elStreakAttr = voidTab:Dropdown({
+	Title = "Streak Attribute",
+	Value = "LostStreak",
+	Values = detectStreakAttrs(),
+	Callback = function(v) setCfg("lostStreakAttr", v) end,
+})
+CFG.lostStreakAttr.el = elStreakAttr
+
+local streakInput = nil
+pcall(function()
+	streakInput = voidTab:Input({
+		Title = "Custom Attribute Name (optional)",
+		Value = "",
+		Placeholder = "e.g. LostStreak",
+	})
+end)
+
+if streakInput then
+	voidTab:Button({
+		Title = "Use Custom Attribute",
+		Callback = function()
+			local v
+			local ok, got = pcall(function() return streakInput:Get() end)
+			if ok then v = got end
+			if type(v) ~= "string" or v == "" then return end
+			setCfg("lostStreakAttr", v)
+		end,
+	})
+end
+
+local elStreakMin = voidTab:Slider({
+	Title = "Lost Streak Needed",
+	Value = { Min = 1, Max = 100, Default = 10, Increment = 1 },
+	Callback = function(v) setCfg("lostStreakMin", tonumber(v) or 10) end,
+})
+CFG.lostStreakMin.el = elStreakMin
+
+voidTab:Section({ Title = "Void" })
+
+local elVoidOffY = voidTab:Slider({
+	Title = "Void Offset Y (studs from your position)",
+	Value = { Min = -2000, Max = 2000, Default = -250, Increment = 25 },
+	Callback = function(v) setCfg("voidOffsetY", tonumber(v) or -250) end,
+})
+CFG.voidOffsetY.el = elVoidOffY
+
+local elVoidNoVis = voidTab:Toggle({
+	Title = "Kill Without Bullet Visuals",
+	Value = true,
+	Callback = function(v) setCfg("voidNoShootVis", v) end,
+})
+CFG.voidNoShootVis.el = elVoidNoVis
+
+voidTab:Section({ Title = "Actions" })
+
+voidTab:Button({
+	Title = "Teleport To Void Now",
+	Callback = function() task.spawn(function() pcall(enterVoid) end) end,
+})
+
+voidTab:Button({
+	Title = "Leave Void",
+	Callback = function() exitVoid() end,
+})
+
+voidTab:Button({
+	Title = "Refresh Attribute List",
+	Callback = function()
+		pcall(function() elStreakAttr:Refresh(detectStreakAttrs()) end)
+	end,
+})
+
+voidTab:Button({
+	Title = "Read Streak Value Now",
+	Callback = function()
+		print(("[Knxy] %s = %s"):format(lostStreakAttr, tostring(plr:GetAttribute(lostStreakAttr))))
+	end,
+})
+
+voidTab:Section({ Title = "Status" })
+
+local elVoidStatus = voidTab:Paragraph({
+	Title = "Status",
+	Desc = "Idle",
+})
+
+task.spawn(function()
+	while ALIVE do
+		task.wait(0.5)
+		pcall(function()
+			local txt
+			if not lostStreakOn then
+				txt = "Disabled — idle"
+			elseif voidFarming and matchLive() then
+				txt = ("In void — farming kills (%s = %d / %d)"):format(lostStreakAttr, getStreakValue(), lostStreakMin)
+			elseif matchLive() then
+				txt = ("In match — streak %d / %d%s"):format(
+					getStreakValue(), lostStreakMin, streakReached() and " (void pending)" or ""
+				)
+			else
+				txt = ("Lobby — streak %d / %d"):format(getStreakValue(), lostStreakMin)
+			end
+			if elVoidStatus and elVoidStatus.SetDesc then elVoidStatus:SetDesc(txt) end
+		end)
+	end
+end)
+
+voidTab:Paragraph({
+	Title = "How it works",
+	Desc = "When your lost streak reaches the number, the next match teleports you into the void after a short delay. The character is pinned there so it can't fall away, and enemies are killed through the shoot remote (silent, no line of sight, gun not required) until the match ends.",
 })
 
 local miscTab = Window:Tab({ Title = "Misc", Icon = "wrench" })
@@ -3114,6 +3487,9 @@ getgenv().Knxy_Unload = function()
 	queueHopping = false
 	queueAnchorKey = nil
 	autoExecOn = false
+	lostStreakOn = false
+	voidFarming = false
+	voidAnchor = nil
 
 	for _, c in ipairs(CONNS) do
 		pcall(function() c:Disconnect() end)
