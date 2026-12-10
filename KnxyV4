@@ -81,6 +81,20 @@ local function track(conn)
 	return conn
 end
 
+-- tab helper: falls back if WindUI dislikes an icon
+local function newTab(title, icon)
+	local ok, t = pcall(function()
+		return Window:Tab({ Title = title, Icon = icon })
+	end)
+	if ok and t then return t end
+	local ok2, t2 = pcall(function()
+		return Window:Tab({ Title = title })
+	end)
+	if ok2 and t2 then return t2 end
+	warn("[Knxy] tab failed: " .. tostring(title))
+	return nil
+end
+
 local autoKill = true
 local autoEquipEnabled = true
 local autoShot = false
@@ -1303,9 +1317,9 @@ local ERROR_COOLDOWN = 0.2
 local HOP_RETRY = 12
 
 -- precision tuning
-local TELEPORT_SNAP_DIST = 16   -- teleport onto the pad once this close
-local SNAP_HEIGHT = 3.2         -- HRP height above the pad surface
-local STAY_FRACTION = 0.55      -- how much of the pad radius counts as "on pad"
+local TELEPORT_SNAP_DIST = 16
+local SNAP_HEIGHT = 3.2
+local STAY_FRACTION = 0.55
 
 local function setQueueStatus(t)
 	if queueStatusTxt == t then return end
@@ -1668,7 +1682,6 @@ local function walkTo(pd)
 		local hrp = char and char:FindFirstChild("HumanoidRootPart")
 		if not (hum and hrp and hum.Health > 0) then return false, "no character" end
 
-		-- already exactly on the pad -> snap to be sure and stop
 		if isStandingOn(hrp, pd.cl) then
 			snapToPad(pd)
 			return true, "arrived"
@@ -1680,7 +1693,6 @@ local function walkTo(pd)
 		if queueNoclip then applyNoclip() end
 		hum.WalkSpeed = queueSpeed
 
-		-- close enough: teleport directly to the pad centre (no more edge misses)
 		if dist <= TELEPORT_SNAP_DIST and not triedSnap then
 			triedSnap = true
 			if snapToPad(pd) then
@@ -1889,588 +1901,666 @@ task.spawn(function()
 end)
 
 -- ===================== TABS =====================
-local mainTab = Window:Tab({ Title = "Kill All", Icon = "skull" })
+local mainTab = newTab("Kill All", "skull")
 
-mainTab:Section({ Title = "Auto Kill" })
+if mainTab then
+	mainTab:Section({ Title = "Auto Kill" })
 
-reg("autoKill", function(v)
-	autoKill = v
-	if v then task.spawn(prepGun) else releaseGun() end
-end, nil, true)
+	reg("autoKill", function(v)
+		autoKill = v
+		if v then task.spawn(prepGun) else releaseGun() end
+	end, nil, true)
 
-reg("autoEquipEnabled", function(v) autoEquipEnabled = v end, nil, true)
+	reg("autoEquipEnabled", function(v) autoEquipEnabled = v end, nil, true)
 
-reg("waitRoundStart", function(v) waitRoundStart = v end, nil, true)
+	reg("waitRoundStart", function(v) waitRoundStart = v end, nil, true)
 
-reg("killAura", function(v)
-	killAura = v
-	if v then task.spawn(prepGun) else releaseGun() end
-end, nil, false)
+	reg("killAura", function(v)
+		killAura = v
+		if v then task.spawn(prepGun) else releaseGun() end
+	end, nil, false)
 
-reg("killKeyEnabled", function(v) killKeyEnabled = v end, nil, false)
+	reg("killKeyEnabled", function(v) killKeyEnabled = v end, nil, false)
 
-reg("teamCheck", function(v) teamCheck = v end, nil, true)
+	reg("teamCheck", function(v) teamCheck = v end, nil, true)
 
-reg("verBalas", function(v) verBalas = v end, nil, true)
+	reg("verBalas", function(v) verBalas = v end, nil, true)
 
-reg("verSonido", function(v) verSonido = v end, nil, true)
+	reg("verSonido", function(v) verSonido = v end, nil, true)
 
-local elAutoKill = mainTab:Toggle({
-	Title = "Auto Kill",
-	Value = true,
-	Callback = function(v) setCfg("autoKill", v) end,
-})
-CFG.autoKill.el = elAutoKill
+	CFG.autoKill.el = mainTab:Toggle({
+		Title = "Auto Kill",
+		Value = true,
+		Callback = function(v) setCfg("autoKill", v) end,
+	})
 
-local elAutoEquip = mainTab:Toggle({
-	Title = "Auto Equip Gun",
-	Value = true,
-	Callback = function(v) setCfg("autoEquipEnabled", v) end,
-})
-CFG.autoEquipEnabled.el = elAutoEquip
+	CFG.autoEquipEnabled.el = mainTab:Toggle({
+		Title = "Auto Equip Gun",
+		Value = true,
+		Callback = function(v) setCfg("autoEquipEnabled", v) end,
+	})
 
-local elWaitRound = mainTab:Toggle({
-	Title = "Wait For Round Start",
-	Value = true,
-	Callback = function(v) setCfg("waitRoundStart", v) end,
-})
-CFG.waitRoundStart.el = elWaitRound
+	CFG.waitRoundStart.el = mainTab:Toggle({
+		Title = "Wait For Round Start",
+		Value = true,
+		Callback = function(v) setCfg("waitRoundStart", v) end,
+	})
 
-local elKillAura = mainTab:Toggle({
-	Title = "Kill Aura",
-	Value = false,
-	Callback = function(v) setCfg("killAura", v) end,
-})
-CFG.killAura.el = elKillAura
+	CFG.killAura.el = mainTab:Toggle({
+		Title = "Kill Aura",
+		Value = false,
+		Callback = function(v) setCfg("killAura", v) end,
+	})
 
-mainTab:Button({
-	Title = "Kill All (one time)",
-	Callback = function()
-		task.spawn(function() pcall(killAll) end)
-	end,
-})
+	mainTab:Button({
+		Title = "Kill All (one time)",
+		Callback = function()
+			task.spawn(function() pcall(killAll) end)
+		end,
+	})
 
-mainTab:Button({
-	Title = "Kill Nearest",
-	Callback = function()
-		task.spawn(function() pcall(killNearest) end)
-	end,
-})
+	mainTab:Button({
+		Title = "Kill Nearest",
+		Callback = function()
+			task.spawn(function() pcall(killNearest) end)
+		end,
+	})
 
-mainTab:Section({ Title = "Keybind" })
+	mainTab:Section({ Title = "Keybind" })
 
-local elKillKeyToggle = mainTab:Toggle({
-	Title = "Kill All Keybind",
-	Value = false,
-	Callback = function(v) setCfg("killKeyEnabled", v) end,
-})
-CFG.killKeyEnabled.el = elKillKeyToggle
+	CFG.killKeyEnabled.el = mainTab:Toggle({
+		Title = "Kill All Keybind",
+		Value = false,
+		Callback = function(v) setCfg("killKeyEnabled", v) end,
+	})
 
-local elKillKey = mainTab:Keybind({
-	Title = "Kill All Key",
-	Value = killKeyName,
-	Callback = function(v)
-		if typeof(v) == "EnumItem" then
-			killKey = v
-			killKeyName = v.Name
-		elseif type(v) == "string" then
-			killKeyName = v
-			local ok, key = pcall(function() return Enum.KeyCode[v] end)
-			if ok and key then killKey = key end
-		end
-	end,
-})
-
-mainTab:Section({ Title = "Options" })
-
-local elTeamCheck = mainTab:Toggle({
-	Title = "Team Check",
-	Value = true,
-	Callback = function(v) setCfg("teamCheck", v) end,
-})
-CFG.teamCheck.el = elTeamCheck
-
-local elShowBullets = mainTab:Toggle({
-	Title = "Show bullets",
-	Value = true,
-	Callback = function(v) setCfg("verBalas", v) end,
-})
-CFG.verBalas.el = elShowBullets
-
-local elSound = mainTab:Toggle({
-	Title = "Sound",
-	Value = true,
-	Callback = function(v) setCfg("verSonido", v) end,
-})
-CFG.verSonido.el = elSound
-
-mainTab:Section({ Title = "Stats" })
-
-local statsPara = mainTab:Paragraph({
-	Title = "Statistics",
-	Desc = "Bullets: 0 | Kills: 0 | Last wave: 0",
-})
-
-task.spawn(function()
-	while ALIVE do
-		task.wait(0.25)
-		pcall(function()
-			if statsPara and statsPara.SetDesc then
-				statsPara:SetDesc("Bullets: " .. totalBalas .. " | Kills: " .. kills .. " | Last wave: " .. ultimoKill)
+	mainTab:Keybind({
+		Title = "Kill All Key",
+		Value = killKeyName,
+		Callback = function(v)
+			if typeof(v) == "EnumItem" then
+				killKey = v
+				killKeyName = v.Name
+			elseif type(v) == "string" then
+				killKeyName = v
+				local ok, key = pcall(function() return Enum.KeyCode[v] end)
+				if ok and key then killKey = key end
 			end
-		end)
-	end
-end)
+		end,
+	})
 
-mainTab:Button({
-	Title = "Reset counters",
-	Callback = function()
-		totalBalas = 0
-		ultimoKill = 0
-		kills = 0
-	end,
-})
+	mainTab:Section({ Title = "Options" })
 
-local shotTab = Window:Tab({ Title = "Auto Shot", Icon = "crosshair" })
+	CFG.teamCheck.el = mainTab:Toggle({
+		Title = "Team Check",
+		Value = true,
+		Callback = function(v) setCfg("teamCheck", v) end,
+	})
 
-shotTab:Section({ Title = "Auto Shot" })
+	CFG.verBalas.el = mainTab:Toggle({
+		Title = "Show bullets",
+		Value = true,
+		Callback = function(v) setCfg("verBalas", v) end,
+	})
 
-reg("autoShot", function(v)
-	autoShot = v
-	if v then
-		shotGen += 1
-		local gen = shotGen
-		task.spawn(function()
-			while ALIVE and autoShot and shotGen == gen do
-				local ok, waitTime = pcall(autoShotStep)
-				if not ok or waitTime == nil then
-					task.wait(0.2)
-				elseif waitTime < 0 then
-					task.wait(0.3)
-				else
-					task.wait(waitTime)
+	CFG.verSonido.el = mainTab:Toggle({
+		Title = "Sound",
+		Value = true,
+		Callback = function(v) setCfg("verSonido", v) end,
+	})
+
+	mainTab:Section({ Title = "Stats" })
+
+	local statsPara = mainTab:Paragraph({
+		Title = "Statistics",
+		Desc = "Bullets: 0 | Kills: 0 | Last wave: 0",
+	})
+
+	task.spawn(function()
+		while ALIVE do
+			task.wait(0.25)
+			pcall(function()
+				if statsPara and statsPara.SetDesc then
+					statsPara:SetDesc("Bullets: " .. totalBalas .. " | Kills: " .. kills .. " | Last wave: " .. ultimoKill)
+				end
+			end)
+		end
+	end)
+
+	mainTab:Button({
+		Title = "Reset counters",
+		Callback = function()
+			totalBalas = 0
+			ultimoKill = 0
+			kills = 0
+		end,
+	})
+end
+
+local shotTab = newTab("Auto Shot", "crosshair")
+
+if shotTab then
+	shotTab:Section({ Title = "Auto Shot" })
+
+	reg("autoShot", function(v)
+		autoShot = v
+		if v then
+			shotGen += 1
+			local gen = shotGen
+			task.spawn(function()
+				while ALIVE and autoShot and shotGen == gen do
+					local ok, waitTime = pcall(autoShotStep)
+					if not ok or waitTime == nil then
+						task.wait(0.2)
+					elseif waitTime < 0 then
+						task.wait(0.3)
+					else
+						task.wait(waitTime)
+					end
+				end
+			end)
+		end
+	end, nil, false)
+
+	reg("autoShotDelay", function(v) autoShotDelay = tonumber(v) or 0.1 end, nil, 0.1)
+
+	reg("wallCheck", function(v) wallCheck = v end, nil, true)
+
+	reg("shotTeamCheck", function(v) shotTeamCheck = v end, nil, true)
+
+	CFG.autoShot.el = shotTab:Toggle({
+		Title = "Enable",
+		Value = false,
+		Callback = function(v) setCfg("autoShot", v) end,
+	})
+
+	CFG.autoShotDelay.el = shotTab:Slider({
+		Title = "Shot Delay (seconds)",
+		Value = { Min = 0, Max = 1, Default = 0.1, Increment = 0.05 },
+		Callback = function(v) setCfg("autoShotDelay", tonumber(v) or 0.1) end,
+	})
+
+	shotTab:Section({ Title = "Filters" })
+
+	CFG.wallCheck.el = shotTab:Toggle({
+		Title = "Wall Check",
+		Value = true,
+		Callback = function(v) setCfg("wallCheck", v) end,
+	})
+
+	CFG.shotTeamCheck.el = shotTab:Toggle({
+		Title = "Team Check",
+		Value = true,
+		Callback = function(v) setCfg("shotTeamCheck", v) end,
+	})
+
+	shotTab:Paragraph({
+		Title = "Note",
+		Desc = "Auto Shot is independent from Auto Kill: its own toggle, delay and filters.",
+	})
+end
+
+local tradeTab = newTab("Trade", "repeat")
+
+if tradeTab then
+	tradeTab:Section({ Title = "Trading" })
+
+	reg("autoTradeAll", function(v)
+		autoTradeAll = v
+		if v then
+			task.spawn(function()
+				while ALIVE and autoTradeAll do
+					if tradeRunning then
+						task.wait(0.25)
+					else
+						pcall(sweepAllTrades)
+						task.wait()
+					end
+				end
+			end)
+		end
+	end, nil, false)
+
+	reg("autoAcceptReq", function(v) autoAcceptReq = v end, nil, false)
+
+	reg("rearm", function(v) REARM_TIME = tonumber(v) or 5 end, nil, 5)
+
+	CFG.autoTradeAll.el = tradeTab:Toggle({
+		Title = "Auto Trade All",
+		Value = false,
+		Callback = function(v) setCfg("autoTradeAll", v) end,
+	})
+
+	CFG.autoAcceptReq.el = tradeTab:Toggle({
+		Title = "Auto Accept Request",
+		Value = false,
+		Callback = function(v) setCfg("autoAcceptReq", v) end,
+	})
+
+	tradeTab:Section({ Title = "Options" })
+
+	CFG.rearm.el = tradeTab:Slider({
+		Title = "Re-trade delay (seconds)",
+		Value = { Min = 1, Max = 30, Default = 5, Increment = 1 },
+		Callback = function(v) setCfg("rearm", tonumber(v) or 5) end,
+	})
+
+	tradeTab:Section({ Title = "Server Hop" })
+
+	tradeTab:Button({
+		Title = "Server Hop (35+ Players)",
+		Callback = function() task.spawn(function() pcall(serverHopMostPlayers) end) end,
+	})
+
+	tradeTab:Paragraph({
+		Title = "Note",
+		Desc = "Hop only lands in servers with 35 or more players. If none exist right now it rejoins the same place.",
+	})
+end
+
+local hbTab = newTab("Hitbox", "box")
+
+if hbTab then
+	hbTab:Section({ Title = "Hitbox Expander" })
+
+	reg("hitboxOn", function(v)
+		hitboxOn = v
+		if not v then
+			for _, p in ipairs(Players:GetPlayers()) do
+				if p.Character then
+					local r = p.Character:FindFirstChild("HumanoidRootPart")
+					if r then clearHitbox(r) end
 				end
 			end
-		end)
-	end
-end, nil, false)
-
-reg("autoShotDelay", function(v) autoShotDelay = tonumber(v) or 0.1 end, nil, 0.1)
-
-reg("wallCheck", function(v) wallCheck = v end, nil, true)
-
-reg("shotTeamCheck", function(v) shotTeamCheck = v end, nil, true)
-
-local elAutoShot = shotTab:Toggle({
-	Title = "Enable",
-	Value = false,
-	Callback = function(v) setCfg("autoShot", v) end,
-})
-CFG.autoShot.el = elAutoShot
-
-local elShotDelay = shotTab:Slider({
-	Title = "Shot Delay (seconds)",
-	Value = { Min = 0, Max = 1, Default = 0.1, Increment = 0.05 },
-	Callback = function(v) setCfg("autoShotDelay", tonumber(v) or 0.1) end,
-})
-CFG.autoShotDelay.el = elShotDelay
-
-shotTab:Section({ Title = "Filters" })
-
-local elWallCheck = shotTab:Toggle({
-	Title = "Wall Check",
-	Value = true,
-	Callback = function(v) setCfg("wallCheck", v) end,
-})
-CFG.wallCheck.el = elWallCheck
-
-local elShotTeam = shotTab:Toggle({
-	Title = "Team Check",
-	Value = true,
-	Callback = function(v) setCfg("shotTeamCheck", v) end,
-})
-CFG.shotTeamCheck.el = elShotTeam
-
-shotTab:Paragraph({
-	Title = "Note",
-	Desc = "Auto Shot is independent from Auto Kill: its own toggle, delay and filters.",
-})
-
-local tradeTab = Window:Tab({ Title = "Trade", Icon = "repeat" })
-
-tradeTab:Section({ Title = "Trading" })
-
-reg("autoTradeAll", function(v)
-	autoTradeAll = v
-	if v then
-		task.spawn(function()
-			while ALIVE and autoTradeAll do
-				if tradeRunning then
-					task.wait(0.25)
-				else
-					pcall(sweepAllTrades)
-					task.wait()
-				end
-			end
-		end)
-	end
-end, nil, false)
-
-reg("autoAcceptReq", function(v) autoAcceptReq = v end, nil, false)
-
-reg("rearm", function(v) REARM_TIME = tonumber(v) or 5 end, nil, 5)
-
-local elTradeAll = tradeTab:Toggle({
-	Title = "Auto Trade All",
-	Value = false,
-	Callback = function(v) setCfg("autoTradeAll", v) end,
-})
-CFG.autoTradeAll.el = elTradeAll
-
-local elAcceptReq = tradeTab:Toggle({
-	Title = "Auto Accept Request",
-	Value = false,
-	Callback = function(v) setCfg("autoAcceptReq", v) end,
-})
-CFG.autoAcceptReq.el = elAcceptReq
-
-tradeTab:Section({ Title = "Options" })
-
-local elRearm = tradeTab:Slider({
-	Title = "Re-trade delay (seconds)",
-	Value = { Min = 1, Max = 30, Default = 5, Increment = 1 },
-	Callback = function(v) setCfg("rearm", tonumber(v) or 5) end,
-})
-CFG.rearm.el = elRearm
-
-tradeTab:Section({ Title = "Server Hop" })
-
-tradeTab:Button({
-	Title = "Server Hop (35+ Players)",
-	Callback = function() task.spawn(function() pcall(serverHopMostPlayers) end) end,
-})
-
-tradeTab:Paragraph({
-	Title = "Note",
-	Desc = "Hop only lands in servers with 35 or more players. If none exist right now it rejoins the same place.",
-})
-
-local hbTab = Window:Tab({ Title = "Hitbox", Icon = "box" })
-
-hbTab:Section({ Title = "Hitbox Expander" })
-
-reg("hitboxOn", function(v)
-	hitboxOn = v
-	if not v then
-		for _, p in ipairs(Players:GetPlayers()) do
-			if p.Character then
-				local r = p.Character:FindFirstChild("HumanoidRootPart")
-				if r then clearHitbox(r) end
-			end
 		end
-	end
-end, nil, false)
+	end, nil, false)
 
-reg("hitboxSize", function(v) hitboxSize = tonumber(v) or 13 end, nil, 13)
-reg("hitboxColor", function(v) hitboxColor = v end, nil, Color3.fromRGB(255, 0, 0))
-reg("hitboxTrans", function(v) hitboxTrans = tonumber(v) or 0.8 end, nil, 0.8)
+	reg("hitboxSize", function(v) hitboxSize = tonumber(v) or 13 end, nil, 13)
+	reg("hitboxColor", function(v) hitboxColor = v end, nil, Color3.fromRGB(255, 0, 0))
+	reg("hitboxTrans", function(v) hitboxTrans = tonumber(v) or 0.8 end, nil, 0.8)
 
-local elHitboxOn = hbTab:Toggle({
-	Title = "Enable",
-	Value = false,
-	Callback = function(v) setCfg("hitboxOn", v) end,
-})
-CFG.hitboxOn.el = elHitboxOn
+	CFG.hitboxOn.el = hbTab:Toggle({
+		Title = "Enable",
+		Value = false,
+		Callback = function(v) setCfg("hitboxOn", v) end,
+	})
 
-local elHitboxSize = hbTab:Slider({
-	Title = "Size",
-	Value = { Min = 5, Max = 50, Default = 13, Increment = 1 },
-	Callback = function(v) setCfg("hitboxSize", tonumber(v) or 13) end,
-})
-CFG.hitboxSize.el = elHitboxSize
+	CFG.hitboxSize.el = hbTab:Slider({
+		Title = "Size",
+		Value = { Min = 5, Max = 50, Default = 13, Increment = 1 },
+		Callback = function(v) setCfg("hitboxSize", tonumber(v) or 13) end,
+	})
 
-local elHitboxColor = hbTab:Colorpicker({
-	Title = "Color",
-	Default = Color3.fromRGB(255, 0, 0),
-	Callback = function(c) setCfg("hitboxColor", c) end,
-})
-CFG.hitboxColor.el = elHitboxColor
+	CFG.hitboxColor.el = hbTab:Colorpicker({
+		Title = "Color",
+		Default = Color3.fromRGB(255, 0, 0),
+		Callback = function(c) setCfg("hitboxColor", c) end,
+	})
 
-local elHitboxTrans = hbTab:Slider({
-	Title = "Transparency",
-	Value = { Min = 0, Max = 1, Default = 0.8, Increment = 0.1 },
-	Callback = function(v) setCfg("hitboxTrans", tonumber(v) or 0.8) end,
-})
-CFG.hitboxTrans.el = elHitboxTrans
+	CFG.hitboxTrans.el = hbTab:Slider({
+		Title = "Transparency",
+		Value = { Min = 0, Max = 1, Default = 0.8, Increment = 0.1 },
+		Callback = function(v) setCfg("hitboxTrans", tonumber(v) or 0.8) end,
+	})
+end
 
-local plTab = Window:Tab({ Title = "Player", Icon = "settings" })
+local plTab = newTab("Player", "settings")
 
-plTab:Section({ Title = "Movement" })
+if plTab then
+	plTab:Section({ Title = "Movement" })
 
-reg("speedOn", function(v)
-	speedOn = v
-	local h = plr.Character and plr.Character:FindFirstChildOfClass("Humanoid")
-	if v then
-		if h then
-			speedOriginal = h.WalkSpeed
-			h.WalkSpeed = walkSpeed
-		end
-	elseif h then
-		h.WalkSpeed = speedOriginal or 16
-	end
-end, nil, false)
-
-reg("walkSpeed", function(v)
-	walkSpeed = tonumber(v) or 16
-	if speedOn then
+	reg("speedOn", function(v)
+		speedOn = v
 		local h = plr.Character and plr.Character:FindFirstChildOfClass("Humanoid")
-		if h then h.WalkSpeed = walkSpeed end
-	end
-end, nil, 16)
-
-reg("infJump", function(v) infJump = v end, nil, false)
-
-reg("noclip", function(v)
-	noclip = v
-	if v then applyNoclip() else restoreNoclip() end
-end, nil, false)
-
-reg("fullbright", function(v)
-	fullbright = v
-	applyFullbright(v)
-end, nil, true)
-
-local elSpeed = plTab:Toggle({
-	Title = "Speed",
-	Value = false,
-	Callback = function(v) setCfg("speedOn", v) end,
-})
-CFG.speedOn.el = elSpeed
-
-local elWalkSpeed = plTab:Slider({
-	Title = "Walk Speed",
-	Value = { Min = 16, Max = 200, Default = 16, Increment = 1 },
-	Callback = function(v) setCfg("walkSpeed", tonumber(v) or 16) end,
-})
-CFG.walkSpeed.el = elWalkSpeed
-
-local elInfJump = plTab:Toggle({
-	Title = "Infinite Jump",
-	Value = false,
-	Callback = function(v) setCfg("infJump", v) end,
-})
-CFG.infJump.el = elInfJump
-
-local elNoclip = plTab:Toggle({
-	Title = "Noclip",
-	Value = false,
-	Callback = function(v) setCfg("noclip", v) end,
-})
-CFG.noclip.el = elNoclip
-
-plTab:Section({ Title = "Visual" })
-
-local elFullbright = plTab:Toggle({
-	Title = "Fullbright",
-	Value = true,
-	Callback = function(v) setCfg("fullbright", v) end,
-})
-CFG.fullbright.el = elFullbright
-
-local visTab = Window:Tab({ Title = "Visual", Icon = "eye" })
-
-visTab:Section({ Title = "Weapons" })
-
-local function stripGunCooldowns()
-	local char = plr.Character
-	if char then
-		for _, t in ipairs(char:GetChildren()) do
-			if t:IsA("Tool") then zeroCooldowns(t, 0, false) end
+		if v then
+			if h then
+				speedOriginal = h.WalkSpeed
+				h.WalkSpeed = walkSpeed
+			end
+		elseif h then
+			h.WalkSpeed = speedOriginal or 16
 		end
-	end
-	local bp = plr:FindFirstChildOfClass("Backpack")
-	if bp then
-		for _, t in ipairs(bp:GetChildren()) do
-			if t:IsA("Tool") then zeroCooldowns(t, 0, false) end
+	end, nil, false)
+
+	reg("walkSpeed", function(v)
+		walkSpeed = tonumber(v) or 16
+		if speedOn then
+			local h = plr.Character and plr.Character:FindFirstChildOfClass("Humanoid")
+			if h then h.WalkSpeed = walkSpeed end
 		end
-	end
+	end, nil, 16)
+
+	reg("infJump", function(v) infJump = v end, nil, false)
+
+	reg("noclip", function(v)
+		noclip = v
+		if v then applyNoclip() else restoreNoclip() end
+	end, nil, false)
+
+	reg("fullbright", function(v)
+		fullbright = v
+		applyFullbright(v)
+	end, nil, true)
+
+	CFG.speedOn.el = plTab:Toggle({
+		Title = "Speed",
+		Value = false,
+		Callback = function(v) setCfg("speedOn", v) end,
+	})
+
+	CFG.walkSpeed.el = plTab:Slider({
+		Title = "Walk Speed",
+		Value = { Min = 16, Max = 200, Default = 16, Increment = 1 },
+		Callback = function(v) setCfg("walkSpeed", tonumber(v) or 16) end,
+	})
+
+	CFG.infJump.el = plTab:Toggle({
+		Title = "Infinite Jump",
+		Value = false,
+		Callback = function(v) setCfg("infJump", v) end,
+	})
+
+	CFG.noclip.el = plTab:Toggle({
+		Title = "Noclip",
+		Value = false,
+		Callback = function(v) setCfg("noclip", v) end,
+	})
+
+	plTab:Section({ Title = "Visual" })
+
+	CFG.fullbright.el = plTab:Toggle({
+		Title = "Fullbright",
+		Value = true,
+		Callback = function(v) setCfg("fullbright", v) end,
+	})
+
+	-- ===== merged Misc features =====
+	plTab:Section({ Title = "Extras" })
+
+	reg("autoBooster", function(v)
+		getgenv().AUTO_BOOSTER = v
+		if v then
+			task.spawn(function()
+				while ALIVE and getgenv().AUTO_BOOSTER do
+					pcall(function()
+						local code = getgenv().AUTO_BOOSTER_CODE or "B2X"
+						useBooster(code)
+					end)
+					task.wait(5)
+				end
+			end)
+		end
+	end, nil, false)
+
+	reg("boosterCode", function(v) getgenv().AUTO_BOOSTER_CODE = v end, nil, "B2X")
+
+	getgenv().AUTO_BOOSTER_CODE = "B2X"
+
+	CFG.autoBooster.el = plTab:Toggle({
+		Title = "Auto Booster",
+		Value = false,
+		Callback = function(v) setCfg("autoBooster", v) end,
+	})
+
+	CFG.boosterCode.el = plTab:Dropdown({
+		Title = "Booster Multiplier",
+		Value = "2x",
+		Values = { "2x", "5x", "10x", "50x" },
+		Callback = function(v)
+			local map = { ["2x"] = "B2X", ["5x"] = "B5X", ["10x"] = "B10X", ["50x"] = "B50X" }
+			setCfg("boosterCode", map[v] or "B2X")
+		end,
+	})
+
+	reg("antiAfk", function(v) getgenv().ANTI_AFK = v end, nil, true)
+
+	CFG.antiAfk.el = plTab:Toggle({
+		Title = "Anti AFK",
+		Value = true,
+		Callback = function(v) setCfg("antiAfk", v) end,
+	})
+
+	task.spawn(function()
+		local VU = game:GetService("VirtualUser")
+		while ALIVE do
+			task.wait(60)
+			if getgenv().ANTI_AFK then
+				pcall(function()
+					VU:CaptureController()
+					VU:ClickButton2(Vector2.new())
+				end)
+			end
+		end
+	end)
+
+	plTab:Colorpicker({
+		Title = "UI Accent Color",
+		Default = Color3.fromRGB(0, 170, 255),
+		Callback = function(c)
+			pcall(function()
+				WindUI:SetTheme({ Accent = c })
+			end)
+		end,
+	})
 end
 
-reg("gunNoCooldown", function(v)
-	gunNoCooldown = v
-	if v then stripGunCooldowns() end
-end, nil, false)
+local visTab = newTab("Visual", "eye")
 
-local KNIFE_FLAG = "Knxy_KnifeGiven"
-local knifeTemplate = nil
+if visTab then
+	visTab:Section({ Title = "Weapons" })
 
-local function findKnifeTemplate()
-	if knifeTemplate and knifeTemplate.Parent then return knifeTemplate end
-	for _, d in ipairs(RS:GetDescendants()) do
-		if d:IsA("Tool") then
-			local n = d.Name:lower()
-			if n:find("knife") or n:find("throw") then
-				knifeTemplate = d
-				return d
+	local function stripGunCooldowns()
+		local char = plr.Character
+		if char then
+			for _, t in ipairs(char:GetChildren()) do
+				if t:IsA("Tool") then zeroCooldowns(t, 0, false) end
+			end
+		end
+		local bp = plr:FindFirstChildOfClass("Backpack")
+		if bp then
+			for _, t in ipairs(bp:GetChildren()) do
+				if t:IsA("Tool") then zeroCooldowns(t, 0, false) end
 			end
 		end
 	end
-	return nil
-end
 
-local function giveKnife()
-	local tpl = findKnifeTemplate()
-	if not tpl then return false end
+	reg("gunNoCooldown", function(v)
+		gunNoCooldown = v
+		if v then stripGunCooldowns() end
+	end, nil, false)
 
-	local bp = plr:FindFirstChildOfClass("Backpack")
-	if not bp then return false end
+	local KNIFE_FLAG = "Knxy_KnifeGiven"
+	local knifeTemplate = nil
 
-	local char = plr.Character
-	local held = char and char:FindFirstChild(tpl.Name)
-	if bp:FindFirstChild(tpl.Name) or (held and held:GetAttribute(KNIFE_FLAG)) then
+	local function findKnifeTemplate()
+		if knifeTemplate and knifeTemplate.Parent then return knifeTemplate end
+		for _, d in ipairs(RS:GetDescendants()) do
+			if d:IsA("Tool") then
+				local n = d.Name:lower()
+				if n:find("knife") or n:find("throw") then
+					knifeTemplate = d
+					return d
+				end
+			end
+		end
+		return nil
+	end
+
+	local function giveKnife()
+		local tpl = findKnifeTemplate()
+		if not tpl then return false end
+
+		local bp = plr:FindFirstChildOfClass("Backpack")
+		if not bp then return false end
+
+		local char = plr.Character
+		local held = char and char:FindFirstChild(tpl.Name)
+		if bp:FindFirstChild(tpl.Name) or (held and held:GetAttribute(KNIFE_FLAG)) then
+			return true
+		end
+
+		local clone = tpl:Clone()
+		clone:SetAttribute(KNIFE_FLAG, true)
+		clone.CanBeDropped = false
+		clone.Parent = bp
+		zeroCooldowns(clone, 0, false)
 		return true
 	end
 
-	local clone = tpl:Clone()
-	clone:SetAttribute(KNIFE_FLAG, true)
-	clone.CanBeDropped = false
-	clone.Parent = bp
-	zeroCooldowns(clone, 0, false)
-	return true
+	reg("knifeNoCooldown", function(v)
+		knifeNoCooldown = v
+		if v then giveKnife() end
+	end, nil, false)
+
+	reg("dashNoCooldown", function(v)
+		dashNoCooldown = v
+		if v then
+			task.spawn(stripAbilityCooldowns)
+		else
+			restoreAbilityCooldowns()
+		end
+	end, nil, false)
+
+	CFG.gunNoCooldown.el = visTab:Toggle({
+		Title = "Gun No Cooldown",
+		Value = false,
+		Callback = function(v) setCfg("gunNoCooldown", v) end,
+	})
+
+	CFG.knifeNoCooldown.el = visTab:Toggle({
+		Title = "Throw Knife No Cooldown",
+		Value = false,
+		Callback = function(v) setCfg("knifeNoCooldown", v) end,
+	})
+
+	visTab:Section({ Title = "Abilities" })
+
+	CFG.dashNoCooldown.el = visTab:Toggle({
+		Title = "Dash No Cooldown",
+		Value = false,
+		Callback = function(v) setCfg("dashNoCooldown", v) end,
+	})
+
+	visTab:Section({ Title = "Info" })
+
+	visTab:Paragraph({
+		Title = "Note",
+		Desc = "Gun/knife/ability cooldown removals are client-side. If the server tracks its own timer, spamming after the first will simply be ignored.",
+	})
+
+	task.spawn(function()
+		while ALIVE do
+			task.wait(2)
+			if dashNoCooldown then pcall(stripCharacterCooldowns) end
+			if gunNoCooldown then pcall(stripGunCooldowns) end
+		end
+	end)
+
+	task.spawn(function()
+		while ALIVE do
+			task.wait(1)
+			if knifeNoCooldown then
+				pcall(function()
+					giveKnife()
+					local char = plr.Character
+					if char then
+						for _, t in ipairs(char:GetChildren()) do
+							if t:IsA("Tool") and t:GetAttribute(KNIFE_FLAG) then zeroCooldowns(t, 0, false) end
+						end
+					end
+					local bp = plr:FindFirstChildOfClass("Backpack")
+					if bp then
+						for _, t in ipairs(bp:GetChildren()) do
+							if t:IsA("Tool") and t:GetAttribute(KNIFE_FLAG) then zeroCooldowns(t, 0, false) end
+						end
+					end
+				end)
+			end
+		end
+	end)
 end
 
-reg("knifeNoCooldown", function(v)
-	knifeNoCooldown = v
-	if v then giveKnife() end
-end, nil, false)
+local espTab = newTab("ESP", "scan-eye")
 
-reg("dashNoCooldown", function(v)
-	dashNoCooldown = v
-	if v then
-		task.spawn(stripAbilityCooldowns)
-	else
-		restoreAbilityCooldowns()
-	end
-end, nil, false)
+if espTab then
+	espTab:Section({ Title = "ESP" })
 
-local elGunCD = visTab:Toggle({
-	Title = "Gun No Cooldown",
-	Value = false,
-	Callback = function(v) setCfg("gunNoCooldown", v) end,
-})
-CFG.gunNoCooldown.el = elGunCD
+	reg("espMaster", function(v)
+		espMaster = v
+		if not v then clearAllEsp() end
+	end, nil, true)
+	reg("espTeamCheck", function(v) espTeamCheck = v end, nil, true)
+	reg("espMatchCheck", function(v) espMatchCheck = v end, nil, true)
+	reg("espSkeleton", function(v) espSkeleton = v end, nil, true)
+	reg("espTracers", function(v) espTracers = v end, nil, false)
+	reg("espHP", function(v) espHP = v end, nil, false)
+	reg("espNames", function(v) espNames = v end, nil, false)
+	reg("espColor", function(v) espColor = v end, nil, Color3.fromRGB(255, 0, 0))
 
-local elKnifeCD = visTab:Toggle({
-	Title = "Throw Knife No Cooldown",
-	Value = false,
-	Callback = function(v) setCfg("knifeNoCooldown", v) end,
-})
-CFG.knifeNoCooldown.el = elKnifeCD
+	CFG.espMaster.el = espTab:Toggle({
+		Title = "Enable ESP",
+		Value = true,
+		Callback = function(v) setCfg("espMaster", v) end,
+	})
 
-visTab:Section({ Title = "Abilities" })
+	CFG.espTeamCheck.el = espTab:Toggle({
+		Title = "Team Check",
+		Value = true,
+		Callback = function(v) setCfg("espTeamCheck", v) end,
+	})
 
-local elDashCD = visTab:Toggle({
-	Title = "Dash No Cooldown",
-	Value = false,
-	Callback = function(v) setCfg("dashNoCooldown", v) end,
-})
-CFG.dashNoCooldown.el = elDashCD
+	CFG.espMatchCheck.el = espTab:Toggle({
+		Title = "Match Check",
+		Value = true,
+		Callback = function(v) setCfg("espMatchCheck", v) end,
+	})
 
-visTab:Section({ Title = "Info" })
+	espTab:Section({ Title = "Features" })
 
-visTab:Paragraph({
-	Title = "Note",
-	Desc = "Gun/knife/ability cooldown removals are client-side. If the server tracks its own timer, spamming after the first will simply be ignored.",
-})
+	CFG.espSkeleton.el = espTab:Toggle({
+		Title = "Skeleton",
+		Value = true,
+		Callback = function(v) setCfg("espSkeleton", v) end,
+	})
 
-local espTab = Window:Tab({ Title = "ESP", Icon = "scan-eye" })
+	CFG.espTracers.el = espTab:Toggle({
+		Title = "Tracers",
+		Value = false,
+		Callback = function(v) setCfg("espTracers", v) end,
+	})
 
-espTab:Section({ Title = "ESP" })
+	CFG.espHP.el = espTab:Toggle({
+		Title = "Player HP",
+		Value = false,
+		Callback = function(v) setCfg("espHP", v) end,
+	})
 
-reg("espMaster", function(v)
-	espMaster = v
-	if not v then clearAllEsp() end
-end, nil, true)
-reg("espTeamCheck", function(v) espTeamCheck = v end, nil, true)
-reg("espMatchCheck", function(v) espMatchCheck = v end, nil, true)
-reg("espSkeleton", function(v) espSkeleton = v end, nil, true)
-reg("espTracers", function(v) espTracers = v end, nil, false)
-reg("espHP", function(v) espHP = v end, nil, false)
-reg("espNames", function(v) espNames = v end, nil, false)
-reg("espColor", function(v) espColor = v end, nil, Color3.fromRGB(255, 0, 0))
+	CFG.espNames.el = espTab:Toggle({
+		Title = "Player Names",
+		Value = false,
+		Callback = function(v) setCfg("espNames", v) end,
+	})
 
-local elEspMaster = espTab:Toggle({
-	Title = "Enable ESP",
-	Value = true,
-	Callback = function(v) setCfg("espMaster", v) end,
-})
-CFG.espMaster.el = elEspMaster
+	espTab:Section({ Title = "Style" })
 
-local elEspTeam = espTab:Toggle({
-	Title = "Team Check",
-	Value = true,
-	Callback = function(v) setCfg("espTeamCheck", v) end,
-})
-CFG.espTeamCheck.el = elEspTeam
+	CFG.espColor.el = espTab:Colorpicker({
+		Title = "ESP Color",
+		Default = Color3.fromRGB(255, 0, 0),
+		Callback = function(c) setCfg("espColor", c) end,
+	})
 
-local elEspMatch = espTab:Toggle({
-	Title = "Match Check",
-	Value = true,
-	Callback = function(v) setCfg("espMatchCheck", v) end,
-})
-CFG.espMatchCheck.el = elEspMatch
+	espTab:Section({ Title = "Info" })
 
-espTab:Section({ Title = "Features" })
-
-local elEspSkeleton = espTab:Toggle({
-	Title = "Skeleton",
-	Value = true,
-	Callback = function(v) setCfg("espSkeleton", v) end,
-})
-CFG.espSkeleton.el = elEspSkeleton
-
-local elEspTracers = espTab:Toggle({
-	Title = "Tracers",
-	Value = false,
-	Callback = function(v) setCfg("espTracers", v) end,
-})
-CFG.espTracers.el = elEspTracers
-
-local elEspHP = espTab:Toggle({
-	Title = "Player HP",
-	Value = false,
-	Callback = function(v) setCfg("espHP", v) end,
-})
-CFG.espHP.el = elEspHP
-
-local elEspNames = espTab:Toggle({
-	Title = "Player Names",
-	Value = false,
-	Callback = function(v) setCfg("espNames", v) end,
-})
-CFG.espNames.el = elEspNames
-
-espTab:Section({ Title = "Style" })
-
-local elEspColor = espTab:Colorpicker({
-	Title = "ESP Color",
-	Default = Color3.fromRGB(255, 0, 0),
-	Callback = function(c) setCfg("espColor", c) end,
-})
-CFG.espColor.el = elEspColor
-
-espTab:Section({ Title = "Info" })
-
-espTab:Paragraph({
-	Title = "Note",
-	Desc = "ESP is fully client-side. Team Check hides teammates, Match Check activates ESP automatically when a match starts.",
-})
+	espTab:Paragraph({
+		Title = "Note",
+		Desc = "ESP is fully client-side. Team Check hides teammates, Match Check activates ESP automatically when a match starts.",
+	})
+end
 
 -- AUTO QUEUE TAB
 reg("queueOn", function(v)
 	queueOn = v
 	if v then
-		-- start moving immediately, no pre-walk pause
 		task.spawn(function() pcall(runOnce) end)
 	else
 		queueWalking = false
@@ -2509,120 +2599,113 @@ reg("queueShowPads", function(v)
 	if not v then clearPadMarks() end
 end, nil, false)
 
-local queueTab = Window:Tab({ Title = "Auto Queue", Icon = "users" })
+local queueTab = newTab("Auto Queue", "users")
 
-queueTab:Section({ Title = "Auto Queue" })
+if queueTab then
+	queueTab:Section({ Title = "Auto Queue" })
 
-local elQueueOn = queueTab:Toggle({
-	Title = "Enable Auto Queue",
-	Value = true,
-	Callback = function(v) setCfg("queueOn", v) end,
-})
-CFG.queueOn.el = elQueueOn
+	CFG.queueOn.el = queueTab:Toggle({
+		Title = "Enable Auto Queue",
+		Value = true,
+		Callback = function(v) setCfg("queueOn", v) end,
+	})
 
-queueTab:Button({
-	Title = "Go Now (single run)",
-	Callback = function()
-		task.spawn(function() pcall(runOnce) end)
-	end,
-})
+	queueTab:Button({
+		Title = "Go Now (single run)",
+		Callback = function()
+			task.spawn(function() pcall(runOnce) end)
+		end,
+	})
 
-queueTab:Button({
-	Title = "Stop Walking",
-	Callback = function()
-		queueWalking = false
-		queueWaiting = false
-		queueAnchorKey = nil
-		local hum = plr.Character and plr.Character:FindFirstChildOfClass("Humanoid")
-		local hrp = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
-		if hum and hrp then pcall(function() hum:MoveTo(hrp.Position) end) end
-		if not noclip then restoreNoclip() end
-		setQueueStatus("Stopped")
-	end,
-})
+	queueTab:Button({
+		Title = "Stop Walking",
+		Callback = function()
+			queueWalking = false
+			queueWaiting = false
+			queueAnchorKey = nil
+			local hum = plr.Character and plr.Character:FindFirstChildOfClass("Humanoid")
+			local hrp = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+			if hum and hrp then pcall(function() hum:MoveTo(hrp.Position) end) end
+			if not noclip then restoreNoclip() end
+			setQueueStatus("Stopped")
+		end,
+	})
 
-queueTab:Section({ Title = "Options" })
+	queueTab:Section({ Title = "Options" })
 
-local elQueueMode = queueTab:Dropdown({
-	Title = "Ring Mode",
-	Value = "2v2",
-	Values = { "Auto", "1v1", "2v2", "3v3", "4v4" },
-	Callback = function(v) setCfg("queueMode", v) end,
-})
-CFG.queueMode.el = elQueueMode
+	CFG.queueMode.el = queueTab:Dropdown({
+		Title = "Ring Mode",
+		Value = "2v2",
+		Values = { "Auto", "1v1", "2v2", "3v3", "4v4" },
+		Callback = function(v) setCfg("queueMode", v) end,
+	})
 
-local elQueueNoclip = queueTab:Toggle({
-	Title = "Noclip While Walking",
-	Value = true,
-	Callback = function(v) setCfg("queueNoclip", v) end,
-})
-CFG.queueNoclip.el = elQueueNoclip
+	CFG.queueNoclip.el = queueTab:Toggle({
+		Title = "Noclip While Walking",
+		Value = true,
+		Callback = function(v) setCfg("queueNoclip", v) end,
+	})
 
-local elQueueTeleport = queueTab:Toggle({
-	Title = "Teleport If Stuck",
-	Value = true,
-	Callback = function(v) setCfg("queueTeleport", v) end,
-})
-CFG.queueTeleport.el = elQueueTeleport
+	CFG.queueTeleport.el = queueTab:Toggle({
+		Title = "Teleport If Stuck",
+		Value = true,
+		Callback = function(v) setCfg("queueTeleport", v) end,
+	})
 
-local elQueueAnyway = queueTab:Toggle({
-	Title = "Queue If Pads Empty (Auto mode)",
-	Value = false,
-	Callback = function(v) setCfg("queueAnyway", v) end,
-})
-CFG.queueAnyway.el = elQueueAnyway
+	CFG.queueAnyway.el = queueTab:Toggle({
+		Title = "Queue If Pads Empty (Auto mode)",
+		Value = false,
+		Callback = function(v) setCfg("queueAnyway", v) end,
+	})
 
-local elQueueSpeed = queueTab:Slider({
-	Title = "Walk Speed While Queuing (16 = normal)",
-	Value = { Min = 16, Max = 80, Default = 16, Increment = 1 },
-	Callback = function(v) setCfg("queueSpeed", tonumber(v) or 16) end,
-})
-CFG.queueSpeed.el = elQueueSpeed
+	CFG.queueSpeed.el = queueTab:Slider({
+		Title = "Walk Speed While Queuing (16 = normal)",
+		Value = { Min = 16, Max = 80, Default = 16, Increment = 1 },
+		Callback = function(v) setCfg("queueSpeed", tonumber(v) or 16) end,
+	})
 
-queueTab:Section({ Title = "Server Hop" })
+	queueTab:Section({ Title = "Server Hop" })
 
-local elQueueHop = queueTab:Toggle({
-	Title = "Hop If Match Never Starts",
-	Value = true,
-	Callback = function(v) setCfg("queueAutoHop", v) end,
-})
-CFG.queueAutoHop.el = elQueueHop
+	CFG.queueAutoHop.el = queueTab:Toggle({
+		Title = "Hop If Match Never Starts",
+		Value = true,
+		Callback = function(v) setCfg("queueAutoHop", v) end,
+	})
 
-local elQueueHopTime = queueTab:Slider({
-	Title = "Hop After (seconds)",
-	Value = { Min = 1, Max = 100, Default = 20, Increment = 1 },
-	Callback = function(v) setCfg("queueHopTimeout", math.clamp(tonumber(v) or 20, 1, 100)) end,
-})
-CFG.queueHopTimeout.el = elQueueHopTime
+	CFG.queueHopTimeout.el = queueTab:Slider({
+		Title = "Hop After (seconds)",
+		Value = { Min = 1, Max = 100, Default = 20, Increment = 1 },
+		Callback = function(v) setCfg("queueHopTimeout", math.clamp(tonumber(v) or 20, 1, 100)) end,
+	})
 
-queueTab:Paragraph({
-	Title = "Note",
-	Desc = "Hops only go to servers with 35+ players, so it never lands somewhere dead.",
-})
+	queueTab:Paragraph({
+		Title = "Note",
+		Desc = "Hops only go to servers with 35+ players, so it never lands somewhere dead.",
+	})
 
-queueTab:Section({ Title = "Debug" })
+	queueTab:Section({ Title = "Debug" })
 
-local elQueuePads = queueTab:Toggle({
-	Title = "Highlight Pads",
-	Value = false,
-	Callback = function(v) setCfg("queueShowPads", v) end,
-})
-CFG.queueShowPads.el = elQueuePads
+	CFG.queueShowPads.el = queueTab:Toggle({
+		Title = "Highlight Pads",
+		Value = false,
+		Callback = function(v) setCfg("queueShowPads", v) end,
+	})
 
-queuePara = queueTab:Paragraph({
-	Title = "Status",
-	Desc = "Idle",
-})
+	queuePara = queueTab:Paragraph({
+		Title = "Status",
+		Desc = "Idle",
+	})
 
-hopPara = queueTab:Paragraph({
-	Title = "Hop timer",
-	Desc = "—",
-})
+	hopPara = queueTab:Paragraph({
+		Title = "Hop timer",
+		Desc = "—",
+	})
 
-queueTab:Paragraph({
-	Title = "How it works",
-	Desc = "A selected ring mode is a hard target: the queue walks straight to that mode's pad the moment it enables, no waiting for another player. Within ~16 studs it snaps dead centre onto the pad and keeps re-snapping while it waits, so it can't slide off. If your pad fills it moves to the other pad of that ring.",
-})
+	queueTab:Paragraph({
+		Title = "How it works",
+		Desc = "A selected ring mode is a hard target: the queue walks straight to that mode's pad the moment it enables, no waiting for another player. Within ~16 studs it snaps dead centre onto the pad and keeps re-snapping while it waits, so it can't slide off. If your pad fills it moves to the other pad of that ring.",
+	})
+end
 
 -- ===================== VOID FARM (AUTO LOST STREAK) =====================
 local function getDamageRemote()
@@ -2662,7 +2745,6 @@ local function exitVoid()
 	voidAnchor = nil
 end
 
--- freeze: keep the character parked in the void (also recovers from a death/respawn)
 task.spawn(function()
 	while ALIVE do
 		task.wait(0.15)
@@ -2687,7 +2769,6 @@ task.spawn(function()
 	end
 end)
 
--- silent kill sweep: no bullets drawn, no line of sight needed, no gun required
 local function voidKillOnce()
 	local rem = getDamageRemote()
 	if not rem then return false end
@@ -2748,384 +2829,156 @@ task.spawn(function()
 	end
 end)
 
-local voidTab = Window:Tab({ Title = "Void Farm", Icon = "zap" })
+local voidTab = newTab("Void Farm", "skull")
 
-voidTab:Section({ Title = "Auto Lost Streak" })
+if voidTab then
+	voidTab:Section({ Title = "Auto Lost Streak" })
 
-local function detectStreakAttrs()
-	local out = {}
-	pcall(function()
-		for k in pairs(plr:GetAttributes()) do
-			local n = k:lower()
-			if n:find("streak") or n:find("loss") or n:find("lost") or n:find("lose") then
-				table.insert(out, k)
+	local function detectStreakAttrs()
+		local out = {}
+		pcall(function()
+			for k in pairs(plr:GetAttributes()) do
+				local n = k:lower()
+				if n:find("streak") or n:find("loss") or n:find("lost") or n:find("lose") then
+					table.insert(out, k)
+				end
 			end
+		end)
+		for _, k in ipairs({ "LostStreak", "LoseStreak", "LossStreak", "Lost_Streak", "Streak" }) do
+			if not table.find(out, k) then table.insert(out, k) end
 		end
-	end)
-	for _, k in ipairs({ "LostStreak", "LoseStreak", "LossStreak", "Lost_Streak", "Streak" }) do
-		if not table.find(out, k) then table.insert(out, k) end
+		table.sort(out)
+		return out
 	end
-	table.sort(out)
-	return out
-end
 
-reg("lostStreakOn", function(v)
-	lostStreakOn = v
-	if not v and voidFarming then exitVoid() end
-end, nil, false)
+	reg("lostStreakOn", function(v)
+		lostStreakOn = v
+		if not v and voidFarming then exitVoid() end
+	end, nil, false)
 
-reg("lostStreakAttr", function(v) lostStreakAttr = (type(v) == "string" and v ~= "") and v or "LostStreak" end, nil, "LostStreak")
-reg("lostStreakMin", function(v) lostStreakMin = math.clamp(tonumber(v) or 10, 1, 100) end, nil, 10)
-reg("lostStreakDelay", function(v) lostStreakDelay = math.clamp(tonumber(v) or 1.5, 0, 10) end, nil, 1.5)
-reg("voidOffsetY", function(v) voidOffsetY = tonumber(v) or -250 end, nil, -250)
-reg("voidNoShootVis", function(v) voidNoShootVis = v end, nil, true)
+	reg("lostStreakAttr", function(v) lostStreakAttr = (type(v) == "string" and v ~= "") and v or "LostStreak" end, nil, "LostStreak")
+	reg("lostStreakMin", function(v) lostStreakMin = math.clamp(tonumber(v) or 10, 1, 100) end, nil, 10)
+	reg("lostStreakDelay", function(v) lostStreakDelay = math.clamp(tonumber(v) or 1.5, 0, 10) end, nil, 1.5)
+	reg("voidOffsetY", function(v) voidOffsetY = tonumber(v) or -250 end, nil, -250)
+	reg("voidNoShootVis", function(v) voidNoShootVis = v end, nil, true)
 
-local elVoidOn = voidTab:Toggle({
-	Title = "Enable Auto Lost Streak",
-	Value = false,
-	Callback = function(v) setCfg("lostStreakOn", v) end,
-})
-CFG.lostStreakOn.el = elVoidOn
-
-voidTab:Section({ Title = "Trigger" })
-
-local elStreakAttr = voidTab:Dropdown({
-	Title = "Streak Attribute",
-	Value = "LostStreak",
-	Values = detectStreakAttrs(),
-	Callback = function(v) setCfg("lostStreakAttr", v) end,
-})
-CFG.lostStreakAttr.el = elStreakAttr
-
-local streakInput = nil
-pcall(function()
-	streakInput = voidTab:Input({
-		Title = "Custom Attribute Name (optional)",
-		Value = "",
-		Placeholder = "e.g. LostStreak",
+	CFG.lostStreakOn.el = voidTab:Toggle({
+		Title = "Enable Auto Lost Streak",
+		Value = false,
+		Callback = function(v) setCfg("lostStreakOn", v) end,
 	})
-end)
 
-if streakInput then
+	voidTab:Section({ Title = "Trigger" })
+
+	local elStreakAttr = voidTab:Dropdown({
+		Title = "Streak Attribute",
+		Value = "LostStreak",
+		Values = detectStreakAttrs(),
+		Callback = function(v) setCfg("lostStreakAttr", v) end,
+	})
+	CFG.lostStreakAttr.el = elStreakAttr
+
+	local streakInput = nil
+	pcall(function()
+		streakInput = voidTab:Input({
+			Title = "Custom Attribute Name (optional)",
+			Value = "",
+			Placeholder = "e.g. LostStreak",
+		})
+	end)
+
+	if streakInput then
+		voidTab:Button({
+			Title = "Use Custom Attribute",
+			Callback = function()
+				local v
+				local ok, got = pcall(function() return streakInput:Get() end)
+				if ok then v = got end
+				if type(v) ~= "string" or v == "" then return end
+				setCfg("lostStreakAttr", v)
+			end,
+		})
+	end
+
+	CFG.lostStreakMin.el = voidTab:Slider({
+		Title = "Lost Streak Needed",
+		Value = { Min = 1, Max = 100, Default = 10, Increment = 1 },
+		Callback = function(v) setCfg("lostStreakMin", tonumber(v) or 10) end,
+	})
+
+	voidTab:Section({ Title = "Void" })
+
+	CFG.voidOffsetY.el = voidTab:Slider({
+		Title = "Void Offset Y (studs from your position)",
+		Value = { Min = -2000, Max = 2000, Default = -250, Increment = 25 },
+		Callback = function(v) setCfg("voidOffsetY", tonumber(v) or -250) end,
+	})
+
+	CFG.voidNoShootVis.el = voidTab:Toggle({
+		Title = "Kill Without Bullet Visuals",
+		Value = true,
+		Callback = function(v) setCfg("voidNoShootVis", v) end,
+	})
+
+	voidTab:Section({ Title = "Actions" })
+
 	voidTab:Button({
-		Title = "Use Custom Attribute",
+		Title = "Teleport To Void Now",
+		Callback = function() task.spawn(function() pcall(enterVoid) end) end,
+	})
+
+	voidTab:Button({
+		Title = "Leave Void",
+		Callback = function() exitVoid() end,
+	})
+
+	voidTab:Button({
+		Title = "Refresh Attribute List",
 		Callback = function()
-			local v
-			local ok, got = pcall(function() return streakInput:Get() end)
-			if ok then v = got end
-			if type(v) ~= "string" or v == "" then return end
-			setCfg("lostStreakAttr", v)
+			pcall(function() elStreakAttr:Refresh(detectStreakAttrs()) end)
 		end,
 	})
-end
 
-local elStreakMin = voidTab:Slider({
-	Title = "Lost Streak Needed",
-	Value = { Min = 1, Max = 100, Default = 10, Increment = 1 },
-	Callback = function(v) setCfg("lostStreakMin", tonumber(v) or 10) end,
-})
-CFG.lostStreakMin.el = elStreakMin
+	voidTab:Button({
+		Title = "Read Streak Value Now",
+		Callback = function()
+			print(("[Knxy] %s = %s"):format(lostStreakAttr, tostring(plr:GetAttribute(lostStreakAttr))))
+		end,
+	})
 
-voidTab:Section({ Title = "Void" })
+	voidTab:Section({ Title = "Status" })
 
-local elVoidOffY = voidTab:Slider({
-	Title = "Void Offset Y (studs from your position)",
-	Value = { Min = -2000, Max = 2000, Default = -250, Increment = 25 },
-	Callback = function(v) setCfg("voidOffsetY", tonumber(v) or -250) end,
-})
-CFG.voidOffsetY.el = elVoidOffY
+	local elVoidStatus = voidTab:Paragraph({
+		Title = "Status",
+		Desc = "Idle",
+	})
 
-local elVoidNoVis = voidTab:Toggle({
-	Title = "Kill Without Bullet Visuals",
-	Value = true,
-	Callback = function(v) setCfg("voidNoShootVis", v) end,
-})
-CFG.voidNoShootVis.el = elVoidNoVis
-
-voidTab:Section({ Title = "Actions" })
-
-voidTab:Button({
-	Title = "Teleport To Void Now",
-	Callback = function() task.spawn(function() pcall(enterVoid) end) end,
-})
-
-voidTab:Button({
-	Title = "Leave Void",
-	Callback = function() exitVoid() end,
-})
-
-voidTab:Button({
-	Title = "Refresh Attribute List",
-	Callback = function()
-		pcall(function() elStreakAttr:Refresh(detectStreakAttrs()) end)
-	end,
-})
-
-voidTab:Button({
-	Title = "Read Streak Value Now",
-	Callback = function()
-		print(("[Knxy] %s = %s"):format(lostStreakAttr, tostring(plr:GetAttribute(lostStreakAttr))))
-	end,
-})
-
-voidTab:Section({ Title = "Status" })
-
-local elVoidStatus = voidTab:Paragraph({
-	Title = "Status",
-	Desc = "Idle",
-})
-
-task.spawn(function()
-	while ALIVE do
-		task.wait(0.5)
-		pcall(function()
-			local txt
-			if not lostStreakOn then
-				txt = "Disabled — idle"
-			elseif voidFarming and matchLive() then
-				txt = ("In void — farming kills (%s = %d / %d)"):format(lostStreakAttr, getStreakValue(), lostStreakMin)
-			elseif matchLive() then
-				txt = ("In match — streak %d / %d%s"):format(
-					getStreakValue(), lostStreakMin, streakReached() and " (void pending)" or ""
-				)
-			else
-				txt = ("Lobby — streak %d / %d"):format(getStreakValue(), lostStreakMin)
-			end
-			if elVoidStatus and elVoidStatus.SetDesc then elVoidStatus:SetDesc(txt) end
-		end)
-	end
-end)
-
-voidTab:Paragraph({
-	Title = "How it works",
-	Desc = "When your lost streak reaches the number, the next match teleports you into the void after a short delay. The character is pinned there so it can't fall away, and enemies are killed through the shoot remote (silent, no line of sight, gun not required) until the match ends.",
-})
-
-local miscTab = Window:Tab({ Title = "Misc", Icon = "wrench" })
-
-miscTab:Section({ Title = "Auto Booster" })
-
-reg("autoBooster", function(v)
-	getgenv().AUTO_BOOSTER = v
-	if v then
-		task.spawn(function()
-			while ALIVE and getgenv().AUTO_BOOSTER do
-				pcall(function()
-					local code = getgenv().AUTO_BOOSTER_CODE or "B2X"
-					useBooster(code)
-				end)
-				task.wait(5)
-			end
-		end)
-	end
-end, nil, false)
-
-reg("boosterCode", function(v) getgenv().AUTO_BOOSTER_CODE = v end, nil, "B2X")
-
-getgenv().AUTO_BOOSTER_CODE = "B2X"
-
-local elAutoBooster = miscTab:Toggle({
-	Title = "Auto Booster",
-	Value = false,
-	Callback = function(v) setCfg("autoBooster", v) end,
-})
-CFG.autoBooster.el = elAutoBooster
-
-local elBoosterCode = miscTab:Dropdown({
-	Title = "Booster Multiplier",
-	Value = "2x",
-	Values = { "2x", "5x", "10x", "50x" },
-	Callback = function(v)
-		local map = { ["2x"] = "B2X", ["5x"] = "B5X", ["10x"] = "B10X", ["50x"] = "B50X" }
-		setCfg("boosterCode", map[v] or "B2X")
-	end,
-})
-CFG.boosterCode.el = elBoosterCode
-
--- ===================== AUTO EXECUTE =====================
-local AUTOEXEC_DIR = "Knxy_AutoExec"
-local AUTOEXEC_FILE = AUTOEXEC_DIR .. "/mvsd_knxy.lua"
-local autoExecOn = true
-local autoExecPara = nil
-local autoExecArmed = false
-
-local function setAutoExecStatus(t)
-	if autoExecPara and autoExecPara.SetDesc then
-		pcall(function() autoExecPara:SetDesc(t) end)
-	end
-end
-
-local function fsApiOk()
-	return type(writefile) == "function" and type(readfile) == "function"
-		and type(isfile) == "function" and type(isfolder) == "function"
-		and type(makefolder) == "function"
-end
-
-local function currentSource()
-	local s = getgenv().mvsd_source
-	if type(s) == "string" and #s > 500 then return s end
-	local ok, f = pcall(function() return readfile(AUTOEXEC_FILE) end)
-	if ok and type(f) == "string" and #f > 500 then return f end
-	return nil
-end
-
-local function saveAutoExecFile()
-	if not fsApiOk() then return false, "executor has no file API" end
-	local src = currentSource()
-	if not src then return false, "source not captured yet" end
-	local ok = pcall(function()
-		if not isfolder(AUTOEXEC_DIR) then makefolder(AUTOEXEC_DIR) end
-		writefile(AUTOEXEC_FILE, src)
-	end)
-	if not ok then return false, "write failed" end
-	getgenv().mvsd_source = src
-	return true, "saved"
-end
-
-local function getQot()
-	local q = rawget(getgenv(), "queue_on_teleport")
-	if type(q) == "function" then return q end
-	local ok, g = pcall(function() return queue_on_teleport end)
-	if ok and type(g) == "function" then return g end
-	return nil
-end
-
-local function armAutoExec()
-	local qot = getQot()
-	if not qot then return false, "no queue_on_teleport" end
-
-	local code = table.concat({
-		'if not game:IsLoaded() then game.Loaded:Wait() end',
-		'task.wait()',
-		'pcall(function() if getgenv().Knxy_Unload then getgenv().Knxy_Unload() end end)',
-		'task.wait(0.2)',
-		'local okF, src = pcall(readfile, "' .. AUTOEXEC_FILE .. '")',
-		'if not okF or type(src) ~= "string" or #src < 500 then return end',
-		'local fn = loadstring(src)',
-		'if fn then pcall(fn) end',
-	}, "\n")
-
-	local ok = pcall(qot, code)
-	autoExecArmed = ok
-	return ok, ok and "armed" or "queue_on_teleport failed"
-end
-
-local function reexecNow()
-	local ok, res = pcall(function() return readfile(AUTOEXEC_FILE) end)
-	if not ok or type(res) ~= "string" or #res < 500 then
-		return false, "file missing"
-	end
 	task.spawn(function()
-		if getgenv().Knxy_Unload then pcall(getgenv().Knxy_Unload) end
-		task.wait(0.3)
-		local f, err = loadstring(res)
-		if not f then warn("[Knxy] re-exec parse: " .. tostring(err)) return end
-		pcall(f)
+		while ALIVE do
+			task.wait(0.5)
+			pcall(function()
+				local txt
+				if not lostStreakOn then
+					txt = "Disabled — idle"
+				elseif voidFarming and matchLive() then
+					txt = ("In void — farming kills (%s = %d / %d)"):format(lostStreakAttr, getStreakValue(), lostStreakMin)
+				elseif matchLive() then
+					txt = ("In match — streak %d / %d%s"):format(
+						getStreakValue(), lostStreakMin, streakReached() and " (void pending)" or ""
+					)
+				else
+					txt = ("Lobby — streak %d / %d"):format(getStreakValue(), lostStreakMin)
+				end
+				if elVoidStatus and elVoidStatus.SetDesc then elVoidStatus:SetDesc(txt) end
+			end)
+		end
 	end)
-	return true
+
+	voidTab:Paragraph({
+		Title = "How it works",
+		Desc = "When your lost streak reaches the number, the next match teleports you into the void after a short delay. The character is pinned there so it can't fall away, and enemies are killed through the shoot remote (silent, no line of sight, gun not required) until the match ends.",
+	})
 end
-
-miscTab:Section({ Title = "Auto Execute" })
-
-miscTab:Toggle({
-	Title = "Auto Execute (Survive Teleport)",
-	Value = true,
-	Callback = function(v)
-		autoExecOn = v
-		if v then
-			local okSave, err = saveAutoExecFile()
-			if not okSave then
-				setAutoExecStatus("Not armed: " .. tostring(err))
-				return
-			end
-			local okArm, why = armAutoExec()
-			if okArm then
-				setAutoExecStatus("Armed — re-executes instantly after teleport")
-			else
-				setAutoExecStatus("File saved — " .. tostring(why) .. ", use executor autoexec folder")
-			end
-		else
-			pcall(function()
-				if fsApiOk() and isfile(AUTOEXEC_FILE) then delfile(AUTOEXEC_FILE) end
-			end)
-			autoExecArmed = false
-			setAutoExecStatus("Disabled")
-		end
-	end,
-})
-
-miscTab:Button({
-	Title = "Re-execute Now",
-	Callback = function()
-		local ok, err = reexecNow()
-		if not ok then setAutoExecStatus("Re-execute failed: " .. tostring(err)) end
-	end,
-})
-
-autoExecPara = miscTab:Paragraph({
-	Title = "Auto Execute status",
-	Desc = "Starting…",
-})
-
-miscTab:Section({ Title = "Anti AFK" })
-
-reg("antiAfk", function(v) getgenv().ANTI_AFK = v end, nil, true)
-
-local elAntiAfk = miscTab:Toggle({
-	Title = "Anti AFK",
-	Value = true,
-	Callback = function(v) setCfg("antiAfk", v) end,
-})
-CFG.antiAfk.el = elAntiAfk
-
-task.spawn(function()
-	local VU = game:GetService("VirtualUser")
-	while ALIVE do
-		task.wait(60)
-		if getgenv().ANTI_AFK then
-			pcall(function()
-				VU:CaptureController()
-				VU:ClickButton2(Vector2.new())
-			end)
-		end
-	end
-end)
-
-miscTab:Section({ Title = "UI Color" })
-
-miscTab:Colorpicker({
-	Title = "UI Accent Color",
-	Default = Color3.fromRGB(0, 170, 255),
-	Callback = function(c)
-		pcall(function()
-			WindUI:SetTheme({ Accent = c })
-		end)
-	end,
-})
-
-task.spawn(function()
-	task.wait(1.5)
-	if not ALIVE then return end
-	if not fsApiOk() then
-		setAutoExecStatus("Executor has no file API — disabled")
-		return
-	end
-	local ok, err = saveAutoExecFile()
-	if not ok then
-		setAutoExecStatus("Not saved: " .. tostring(err))
-		return
-	end
-	if autoExecOn then
-		local okArm, why = armAutoExec()
-		if okArm then
-			setAutoExecStatus("Armed — re-executes instantly after teleport")
-		else
-			setAutoExecStatus("File saved — " .. tostring(why))
-		end
-	else
-		setAutoExecStatus("File saved (toggle off)")
-	end
-end)
 
 -- ===================== CONFIG TAB =====================
 local CFG_DIR = "Knxy_Configs"
@@ -3137,6 +2990,12 @@ local autoLoadConfig = nil
 local cfgStatusPara = nil
 local cfgDropdown = nil
 local nameInput = nil
+
+local function fsApiOk()
+	return type(writefile) == "function" and type(readfile) == "function"
+		and type(isfile) == "function" and type(isfolder) == "function"
+		and type(makefolder) == "function"
+end
 
 local function setCfgStatus()
 	if not cfgStatusPara or not cfgStatusPara.SetDesc then return end
@@ -3255,163 +3114,162 @@ local function writeAutoLoad(name)
 	return true
 end
 
-local cfgTab = Window:Tab({ Title = "Config", Icon = "save" })
+local cfgTab = newTab("Config", "save")
 
-cfgTab:Section({ Title = "Create" })
+if cfgTab then
+	cfgTab:Section({ Title = "Create" })
 
-local inputOk = pcall(function()
-	nameInput = cfgTab:Input({
-		Title = "Config Name",
-		Value = "",
-		Placeholder = "type a name…",
-	})
-end)
-if not inputOk then nameInput = nil end
+	local inputOk = pcall(function()
+		nameInput = cfgTab:Input({
+			Title = "Config Name",
+			Value = "",
+			Placeholder = "type a name…",
+		})
+	end)
+	if not inputOk then nameInput = nil end
 
-local function readName()
-	if not nameInput then return nil end
-	local ok, v = pcall(function() return nameInput:Get() end)
-	if not ok then
-		local ok2, d = pcall(function() return nameInput.Value end)
-		if ok2 then v = d end
+	local function readName()
+		if not nameInput then return nil end
+		local ok, v = pcall(function() return nameInput:Get() end)
+		if not ok then
+			local ok2, d = pcall(function() return nameInput.Value end)
+			if ok2 then v = d end
+		end
+		return safeName(v)
 	end
-	return safeName(v)
-end
 
-cfgTab:Button({
-	Title = "Create Config",
-	Callback = function()
-		local name = readName()
-		if not name then
-			setCfgStatus()
-			if cfgStatusPara and cfgStatusPara.SetDesc then
-				pcall(function() cfgStatusPara:SetDesc("Enter a valid name first") end)
+	cfgTab:Button({
+		Title = "Create Config",
+		Callback = function()
+			local name = readName()
+			if not name then
+				setCfgStatus()
+				if cfgStatusPara and cfgStatusPara.SetDesc then
+					pcall(function() cfgStatusPara:SetDesc("Enter a valid name first") end)
+				end
+				return
 			end
-			return
-		end
-		if not ensureCfgDir() then
-			pcall(function() cfgStatusPara:SetDesc("No file API available") end)
-			return
-		end
-		local ok = pcall(function() writefile(cfgPath(name), HttpService:JSONEncode(serializeConfig())) end)
-		if ok then
-			selectedConfig = name
-			refreshCfgList(true)
-			loadedConfig = name
+			if not ensureCfgDir() then
+				pcall(function() cfgStatusPara:SetDesc("No file API available") end)
+				return
+			end
+			local ok = pcall(function() writefile(cfgPath(name), HttpService:JSONEncode(serializeConfig())) end)
+			if ok then
+				selectedConfig = name
+				refreshCfgList(true)
+				loadedConfig = name
+				setCfgStatus()
+			end
+		end,
+	})
+
+	cfgTab:Section({ Title = "Saved Configs" })
+
+	cfgDropdown = cfgTab:Dropdown({
+		Title = "Select Config",
+		Value = "—",
+		Values = { "—" },
+		Callback = function(v) selectedConfig = v end,
+	})
+
+	cfgTab:Button({
+		Title = "Load Selected Config",
+		Callback = function()
+			local ok, err = loadConfig(selectedConfig)
+			if not ok and cfgStatusPara and cfgStatusPara.SetDesc then
+				pcall(function() cfgStatusPara:SetDesc("Load failed: " .. tostring(err)) end)
+			end
+		end,
+	})
+
+	cfgTab:Button({
+		Title = "Delete Selected Config",
+		Callback = function()
+			local name = selectedConfig
+			if not name or name == "—" then return end
+			pcall(function()
+				if cfgFsOk() and isfile(cfgPath(name)) then delfile(cfgPath(name)) end
+			end)
+			if autoLoadConfig == name then
+				writeAutoLoad(nil)
+			end
+			if loadedConfig == name then loadedConfig = nil end
+			selectedConfig = nil
+			refreshCfgList()
 			setCfgStatus()
-		end
-	end,
-})
+		end,
+	})
 
-cfgTab:Section({ Title = "Saved Configs" })
+	cfgTab:Section({ Title = "Auto Load" })
 
-cfgDropdown = cfgTab:Dropdown({
-	Title = "Select Config",
-	Value = "—",
-	Values = { "—" },
-	Callback = function(v) selectedConfig = v end,
-})
+	cfgTab:Button({
+		Title = "Save Current As Auto Load",
+		Callback = function()
+			local name = safeName(readName() or selectedConfig)
+			if not name then
+				pcall(function() cfgStatusPara:SetDesc("Enter a name or select a config") end)
+				return
+			end
+			if not ensureCfgDir() then return end
+			local ok = pcall(function() writefile(cfgPath(name), HttpService:JSONEncode(serializeConfig())) end)
+			if not ok then return end
+			writeAutoLoad(name)
+			selectedConfig = name
+			loadedConfig = name
+			refreshCfgList(true)
+			setCfgStatus()
+		end,
+	})
 
-cfgTab:Button({
-	Title = "Load Selected Config",
-	Callback = function()
-		local ok, err = loadConfig(selectedConfig)
-		if not ok and cfgStatusPara and cfgStatusPara.SetDesc then
-			pcall(function() cfgStatusPara:SetDesc("Load failed: " .. tostring(err)) end)
-		end
-	end,
-})
-
-cfgTab:Button({
-	Title = "Delete Selected Config",
-	Callback = function()
-		local name = selectedConfig
-		if not name or name == "—" then return end
-		pcall(function()
-			if cfgFsOk() and isfile(cfgPath(name)) then delfile(cfgPath(name)) end
-		end)
-		if autoLoadConfig == name then
-			pcall(function() writeAutoLoad(nil) end)
+	cfgTab:Button({
+		Title = "Reset Auto Load",
+		Callback = function()
 			writeAutoLoad(nil)
-		end
-		if loadedConfig == name then loadedConfig = nil end
-		selectedConfig = nil
-		refreshCfgList()
-		setCfgStatus()
-	end,
-})
+			pcall(function()
+				if cfgFsOk() and isfile(AUTOLOAD_FILE) then delfile(AUTOLOAD_FILE) end
+			end)
+			setCfgStatus()
+		end,
+	})
 
-cfgTab:Section({ Title = "Auto Load" })
+	cfgTab:Button({
+		Title = "Refresh List",
+		Callback = function() refreshCfgList() end,
+	})
 
-cfgTab:Button({
-	Title = "Save Current As Auto Load",
-	Callback = function()
-		local name = readName() or selectedConfig
-		name = safeName(name)
-		if not name then
-			pcall(function() cfgStatusPara:SetDesc("Enter a name or select a config") end)
-			return
-		end
-		if not ensureCfgDir() then return end
-		local ok = pcall(function() writefile(cfgPath(name), HttpService:JSONEncode(serializeConfig())) end)
-		if not ok then return end
-		writeAutoLoad(name)
-		selectedConfig = name
-		loadedConfig = name
-		refreshCfgList(true)
-		setCfgStatus()
-	end,
-})
+	cfgTab:Section({ Title = "Status" })
 
-cfgTab:Button({
-	Title = "Reset Auto Load",
-	Callback = function()
-		writeAutoLoad(nil)
-		pcall(function()
-			if cfgFsOk() and isfile(AUTOLOAD_FILE) then delfile(AUTOLOAD_FILE) end
-		end)
-		setCfgStatus()
-	end,
-})
+	cfgStatusPara = cfgTab:Paragraph({
+		Title = "Config status",
+		Desc = "Auto Load: none  |  Loaded: none",
+	})
 
-cfgTab:Button({
-	Title = "Refresh List",
-	Callback = function() refreshCfgList() end,
-})
+	cfgTab:Paragraph({
+		Title = "Note",
+		Desc = "Configs store every toggle, slider and color above. Auto Load re-applies on script start; reset it anytime.",
+	})
 
-cfgTab:Section({ Title = "Status" })
-
-cfgStatusPara = cfgTab:Paragraph({
-	Title = "Config status",
-	Desc = "Auto Load: none  |  Loaded: none",
-})
-
-cfgTab:Paragraph({
-	Title = "Note",
-	Desc = "Configs store every toggle, slider and color above. Auto Load re-applies on script start; reset it anytime.",
-})
-
--- startup: apply autoload + build list
-task.spawn(function()
-	task.wait(1.2)
-	if not ALIVE then return end
-	if cfgFsOk() then
-		local ok, raw = pcall(function()
-			if isfile(AUTOLOAD_FILE) then return readfile(AUTOLOAD_FILE) end
-		end)
-		if ok and type(raw) == "string" then
-			local nm = safeName(raw)
-			if nm then
-				autoLoadConfig = nm
-				if isfile(cfgPath(nm)) then
-					pcall(loadConfig, nm)
+	task.spawn(function()
+		task.wait(1.2)
+		if not ALIVE then return end
+		if cfgFsOk() then
+			local ok, raw = pcall(function()
+				if isfile(AUTOLOAD_FILE) then return readfile(AUTOLOAD_FILE) end
+			end)
+			if ok and type(raw) == "string" then
+				local nm = safeName(raw)
+				if nm then
+					autoLoadConfig = nm
+					if isfile(cfgPath(nm)) then
+						pcall(loadConfig, nm)
+					end
 				end
 			end
 		end
-	end
-	refreshCfgList()
-	setCfgStatus()
-end)
+		refreshCfgList()
+		setCfgStatus()
+	end)
+end
 
 task.spawn(function()
 	while ALIVE do
@@ -3427,37 +3285,6 @@ task.spawn(function()
 	while ALIVE do
 		task.wait(0.1)
 		if noclip or queueWalking then applyNoclip() end
-	end
-end)
-
-task.spawn(function()
-	while ALIVE do
-		task.wait(2)
-		if dashNoCooldown then pcall(stripCharacterCooldowns) end
-		if gunNoCooldown then pcall(stripGunCooldowns) end
-	end
-end)
-
-task.spawn(function()
-	while ALIVE do
-		task.wait(1)
-		if knifeNoCooldown then
-			pcall(function()
-				giveKnife()
-				local char = plr.Character
-				if char then
-					for _, t in ipairs(char:GetChildren()) do
-						if t:IsA("Tool") and t:GetAttribute(KNIFE_FLAG) then zeroCooldowns(t, 0, false) end
-					end
-				end
-				local bp = plr:FindFirstChildOfClass("Backpack")
-				if bp then
-					for _, t in ipairs(bp:GetChildren()) do
-						if t:IsA("Tool") and t:GetAttribute(KNIFE_FLAG) then zeroCooldowns(t, 0, false) end
-					end
-				end
-			end)
-		end
 	end
 end)
 
@@ -3486,7 +3313,6 @@ getgenv().Knxy_Unload = function()
 	queueWaiting = false
 	queueHopping = false
 	queueAnchorKey = nil
-	autoExecOn = false
 	lostStreakOn = false
 	voidFarming = false
 	voidAnchor = nil
@@ -3511,7 +3337,5 @@ getgenv().Knxy_Unload = function()
 	getgenv().mvsd_loaded = nil
 	getgenv().Knxy_Unload = nil
 end
-
-getgenv().mvsd_source = getgenv().mvsd_source or ""
 
 print("[Knxy] loaded")
