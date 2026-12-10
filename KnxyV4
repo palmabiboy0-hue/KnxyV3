@@ -1166,6 +1166,10 @@ local function sweepAllTrades()
 	return sent
 end
 
+-- hop target: 35+ player servers only
+local HOP_MIN_PLAYERS = 35
+local HOP_MAX_PAGES = 4
+
 local function serverHopMostPlayers()
 	local TeleportService = game:GetService("TeleportService")
 
@@ -1178,9 +1182,12 @@ local function serverHopMostPlayers()
 	end
 
 	local placeId = game.PlaceId
-	local servers, seen, cursor = {}, {}, ""
+	local seen, cursor = {}, ""
+	local open, full = {}, {}
+	local pages = 0
 
 	repeat
+		pages += 1
 		local ok, res = pcall(function()
 			return req({
 				Url = ("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Desc&limit=100%s")
@@ -1202,38 +1209,35 @@ local function serverHopMostPlayers()
 
 		if data and data.data then
 			for _, s in ipairs(data.data) do
-				if s.id and not seen[s.id] and s.playing and s.maxPlayers and s.playing < s.maxPlayers then
+				if s.id and s.id ~= game.JobId and not seen[s.id]
+					and type(s.playing) == "number" and type(s.maxPlayers) == "number" then
 					seen[s.id] = true
-					table.insert(servers, s)
+					-- only servers that actually have a crowd
+					if s.playing >= HOP_MIN_PLAYERS then
+						if s.playing < s.maxPlayers then
+							table.insert(open, s)
+						else
+							table.insert(full, s)
+						end
+					end
 				end
 			end
 			cursor = data.nextPageCursor or ""
 		else
 			cursor = ""
 		end
-	until cursor == ""
+	until cursor == "" or pages >= HOP_MAX_PAGES
 
-	if #servers == 0 then
+	-- prefer servers that still have a free slot
+	local pool = (#open > 0) and open or full
+	if #pool == 0 then
 		pcall(function() TeleportService:Teleport(placeId, plr) end)
 		return false
 	end
 
-	table.sort(servers, function(a, b) return a.playing > b.playing end)
+	table.sort(pool, function(a, b) return a.playing > b.playing end)
 
-	local target = nil
-	for _, s in ipairs(servers) do
-		if s.id ~= game.JobId then
-			target = s
-			break
-		end
-	end
-
-	if not target then
-		pcall(function() TeleportService:Teleport(placeId, plr) end)
-		return false
-	end
-
-	pcall(function() TeleportService:TeleportToPlaceInstance(placeId, target.id, plr) end)
+	pcall(function() TeleportService:TeleportToPlaceInstance(placeId, pool[1].id, plr) end)
 	return true
 end
 
@@ -2064,8 +2068,13 @@ CFG.rearm.el = elRearm
 tradeTab:Section({ Title = "Server Hop" })
 
 tradeTab:Button({
-	Title = "Server Hop (Most Players)",
+	Title = "Server Hop (35+ Players)",
 	Callback = function() task.spawn(function() pcall(serverHopMostPlayers) end) end,
+})
+
+tradeTab:Paragraph({
+	Title = "Note",
+	Desc = "Hop only lands in servers with 35 or more players. If none exist right now it rejoins the same place.",
 })
 
 local hbTab = Window:Tab({ Title = "Hitbox", Icon = "box" })
@@ -2504,6 +2513,11 @@ local elQueueHopTime = queueTab:Slider({
 })
 CFG.queueHopTimeout.el = elQueueHopTime
 
+queueTab:Paragraph({
+	Title = "Note",
+	Desc = "Hops only go to servers with 35+ players, so it never lands somewhere dead.",
+})
+
 queueTab:Section({ Title = "Debug" })
 
 local elQueuePads = queueTab:Toggle({
@@ -2525,7 +2539,7 @@ hopPara = queueTab:Paragraph({
 
 queueTab:Paragraph({
 	Title = "How it works",
-	Desc = "Each pad has a slot count from its ring name (2v2 = 2 per pad). If your pad is full it moves you to the other pad of the same ring, then to another ring with a free slot. With Hop If Match Never Starts on, it hops out if no match begins in the chosen time.",
+	Desc = "Each pad has a slot count from its ring name (2v2 = 2 per pad). If your pad is full it moves you to the other pad of the same ring, then to another ring with a free slot. With Hop If Match Never Starts on, it hops to a 35+ player server if no match begins in the chosen time.",
 })
 
 local miscTab = Window:Tab({ Title = "Misc", Icon = "wrench" })
