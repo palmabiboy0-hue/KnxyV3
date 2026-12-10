@@ -1,8 +1,3 @@
-if not game:IsLoaded() then game.Loaded:Wait() end
-
-local Players = game:GetService("Players")
-local player = Players.LocalPlayer or Players.PlayerAdded:Wait()
-
 pcall(function()
 	if getgenv().Knxy_Unload then getgenv().Knxy_Unload() end
 end)
