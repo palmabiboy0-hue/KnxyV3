@@ -11,53 +11,66 @@ pcall(function()
 end)
 getgenv().mvsd_loaded = nil
 
-local function loadWindUI()
-	local urls = {
-		"https://github.com/Footagesus/WindUI/releases/latest/download/main.lua",
-		"https://raw.githubusercontent.com/Footagesus/WindUI/main/source/main.lua",
-	}
-	for _, url in ipairs(urls) do
-		local ok, ui = pcall(function()
-			local src = game:HttpGet(url)
-			if not src or #src < 100 then error("empty response") end
-			local fn, perr = loadstring(src)
-			if not fn then error(tostring(perr)) end
-			return fn()
-		end)
-		if ok and ui and ui.CreateWindow then return ui end
-		warn("[Knxy] load failed: " .. url .. " -> " .. tostring(ui))
+-- ===================== WINDUI LOADER (multi-source) =====================
+local WINDUI_URLS = {
+	"https://github.com/Footagesus/WindUI/releases/latest/download/main.lua",
+	"https://raw.githubusercontent.com/Footagesus/WindUI/main/source/main.lua",
+	"https://raw.githubusercontent.com/Footagesus/WindUI/main/main.lua",
+	"https://raw.githubusercontent.com/Footagesus/WindUI/master/source/main.lua",
+	"https://raw.githubusercontent.com/Footagesus/WindUI/master/main.lua",
+}
+
+local WindUI
+for _, url in ipairs(WINDUI_URLS) do
+	local ok, res = pcall(function()
+		local src = game:HttpGet(url)
+		if not src or #src < 100 then error("empty response") end
+		local fn, perr = loadstring(src)
+		if not fn then error(tostring(perr)) end
+		return fn()
+	end)
+	if ok and type(res) == "table" and (type(res.CreateWindow) == "function" or type(res.Window) == "function") then
+		WindUI = res
+		break
 	end
-	return nil
+	warn("[Knxy] WindUI source failed: " .. url .. " -> " .. tostring(res))
 end
 
-local WindUI = loadWindUI()
 if not WindUI then
-	warn("[Knxy] WindUI could not load. Re-execute to retry.")
+	warn("[Knxy] WindUI could not be loaded from any source. Check your executor's HttpGet / GitHub access, then re-execute.")
 	return
 end
 
+-- ===================== WINDOW (degrades instead of dying) =====================
 local Window
-local okWin, winErr = pcall(function()
-	Window = WindUI:CreateWindow({
-		Title = "Knxy v2",
-		Icon = "skull",
-		Author = "script",
-		Folder = "mvsd_ui",
-		Size = UDim2.fromOffset(620, 460),
-		Transparent = true,
-		Theme = "Dark",
-		Resizable = true,
-		SideBarWidth = 180,
-		HideSearchBar = true,
-		User = { Enabled = false },
-	})
-end)
-if not okWin or not Window then
-	warn("[Knxy] CreateWindow error: " .. tostring(winErr))
+local WINDOW_CONFIGS = {
+	{
+		Title = "Knxy v2", Icon = "skull", Author = "script", Folder = "mvsd_ui",
+		Size = UDim2.fromOffset(620, 460), Transparent = true, Theme = "Dark",
+		Resizable = true, SideBarWidth = 180, HideSearchBar = true, User = { Enabled = false },
+	},
+	{ Title = "Knxy v2", Icon = "skull", Author = "script", Folder = "mvsd_ui", Theme = "Dark" },
+	{ Title = "Knxy v2", Icon = "skull", Theme = "Dark" },
+	{ Title = "Knxy v2", Icon = "skull" },
+	{ Title = "Knxy v2" },
+}
+
+for i, cfgTable in ipairs(WINDOW_CONFIGS) do
+	local ok, w = pcall(function() return WindUI:CreateWindow(cfgTable) end)
+	if ok and w then
+		Window = w
+		break
+	end
+	warn("[Knxy] CreateWindow attempt " .. i .. " failed: " .. tostring(w))
+end
+
+if not Window then
+	warn("[Knxy] Every CreateWindow variant failed — your WindUI build is incompatible. Update the executor's WindUI or paste the warns above.")
 	return
 end
 
 getgenv().mvsd_loaded = true
+print("[Knxy] UI created")
 
 local HttpService = game:GetService("HttpService")
 local RS = game:GetService("ReplicatedStorage")
@@ -76,16 +89,104 @@ local function track(conn)
 	return conn
 end
 
--- tab helper: falls back if WindUI dislikes an icon
+-- ===================== UI COMPAT LAYER =====================
+local STUB_METHODS = {
+	Set = true, SetDesc = true, SetTitle = true, SetValue = true,
+	Refresh = true, Update = true, Destroy = true,
+}
+
+local function makeStub()
+	local s = {}
+	for k in pairs(STUB_METHODS) do
+		s[k] = function() end
+	end
+	return s
+end
+
+local function proxyElement(el)
+	if el == nil then return makeStub() end
+	return setmetatable({}, {
+		__index = function(_, k)
+			local raw
+			local ok = pcall(function() raw = el[k] end)
+			if ok and type(raw) == "function" then
+				return function(_, ...) return raw(el, ...) end
+			end
+			if ok and raw ~= nil then return raw end
+			if STUB_METHODS[k] then return function() end end
+			return nil
+		end,
+	})
+end
+
+local ELEMENT_NAMES = {
+	Toggle = { "Toggle", "AddToggle", "CreateToggle" },
+	Slider = { "Slider", "AddSlider", "CreateSlider" },
+	Dropdown = { "Dropdown", "AddDropdown", "CreateDropdown", "Select" },
+	Colorpicker = { "Colorpicker", "ColorPicker", "AddColorPicker", "CreateColorPicker" },
+	Keybind = { "Keybind", "KeyBind", "AddKeybind", "CreateKeybind" },
+	Paragraph = { "Paragraph", "Label", "AddParagraph" },
+	Button = { "Button", "AddButton" },
+	Section = { "Section", "AddSection", "Divider" },
+}
+
+local function normalizeProps(kind, props)
+	if type(props) ~= "table" then return props end
+	if props.Value == nil and props.Default ~= nil then props.Value = props.Default end
+	if props.Default == nil and props.Value ~= nil then props.Default = props.Value end
+	if kind == "Slider" and type(props.Value) == "table" then
+		props.Min = props.Min or props.Value.Min
+		props.Max = props.Max or props.Value.Max
+		props.Default = props.Default or props.Value.Default
+		props.Increment = props.Increment or props.Value.Increment
+	end
+	if (kind == "Dropdown" or kind == "Select") and type(props.Values) == "table" and props.Options == nil then
+		props.Options = props.Values
+	end
+	return props
+end
+
+local function proxyTab(tab)
+	return setmetatable({}, {
+		__index = function(_, key)
+			local names = ELEMENT_NAMES[key]
+			if names then
+				return function(_, props)
+					props = normalizeProps(key, props)
+					for _, n in ipairs(names) do
+						local fn
+						pcall(function() fn = tab[n] end)
+						if type(fn) == "function" then
+							local ok, el = pcall(fn, tab, props)
+							if ok and el ~= nil then return proxyElement(el) end
+						end
+					end
+					warn("[Knxy] element failed: " .. tostring(key) .. " / " .. tostring(type(props) == "table" and props.Title))
+					return makeStub()
+				end
+			end
+			local raw
+			local ok = pcall(function() raw = tab[key] end)
+			if ok and type(raw) == "function" then
+				return function(_, ...) return raw(tab, ...) end
+			end
+			return ok and raw or nil
+		end,
+	})
+end
+
 local function newTab(title, icon)
-	local ok, t = pcall(function()
-		return Window:Tab({ Title = title, Icon = icon })
-	end)
-	if ok and t then return t end
-	local ok2, t2 = pcall(function()
-		return Window:Tab({ Title = title })
-	end)
-	if ok2 and t2 then return t2 end
+	local attempts = {
+		function() return Window:Tab({ Title = title, Icon = icon }) end,
+		function() return Window:CreateTab({ Title = title, Icon = icon }) end,
+		function() return Window:AddTab(title, icon) end,
+		function() return Window:Tab({ Title = title }) end,
+		function() return Window:CreateTab(title) end,
+	}
+	for i, fn in ipairs(attempts) do
+		local ok, t = pcall(fn)
+		if ok and t ~= nil then return proxyTab(t) end
+	end
 	warn("[Knxy] tab failed: " .. tostring(title))
 	return nil
 end
@@ -100,7 +201,7 @@ local killAura = false
 local AURA_RANGE = 60
 local BALAS_POR_ENEMIGO = 1
 
--- ===== auto lost streak / void state (declared early: used by kill loop) =====
+-- ===== auto lost streak / void state =====
 local lostStreakOn = false
 local lostStreakAttr = "LostStreak"
 local lostStreakMin = 10
@@ -1196,7 +1297,6 @@ local function sweepAllTrades()
 	return sent
 end
 
--- hop target: 35+ player servers only
 local HOP_MIN_PLAYERS = 35
 local HOP_MAX_PAGES = 4
 
@@ -1311,7 +1411,6 @@ local WALK_TIMEOUT = 20
 local ERROR_COOLDOWN = 0.2
 local HOP_RETRY = 12
 
--- precision tuning
 local TELEPORT_SNAP_DIST = 16
 local SNAP_HEIGHT = 3.2
 local STAY_FRACTION = 0.55
@@ -1529,7 +1628,6 @@ local function padOccupants(cl)
 	return out
 end
 
--- exact pad surface height under the centre (falls back to cluster top)
 local function padSurfaceY(cl)
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Include
@@ -1541,7 +1639,6 @@ local function padSurfaceY(cl)
 	return cl.top
 end
 
--- put the character dead centre on the pad and kill the sliding momentum
 local function snapToPad(pd)
 	local char = plr.Character
 	local hrp = char and char:FindFirstChild("HumanoidRootPart")
@@ -1601,7 +1698,6 @@ local function partnerHasPlayers(pads, pad)
 	return false
 end
 
--- selected match is a hard target: always walk to it, even if the pad is empty
 local function choosePad()
 	local myR = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
 	if not myR then return nil, "No character" end
@@ -1732,7 +1828,6 @@ local function finishWalk()
 	end
 end
 
--- keeps the character glued to the middle of the pad while waiting
 local function stayOnPad(pd)
 	if not queueOn or matchLive() then return end
 	local char = plr.Character
@@ -2269,7 +2364,6 @@ if plTab then
 		Callback = function(v) setCfg("fullbright", v) end,
 	})
 
-	-- ===== merged Misc features =====
 	plTab:Section({ Title = "Extras" })
 
 	reg("autoBooster", function(v)
@@ -2332,9 +2426,8 @@ if plTab then
 		Title = "UI Accent Color",
 		Default = Color3.fromRGB(0, 170, 255),
 		Callback = function(c)
-			pcall(function()
-				WindUI:SetTheme({ Accent = c })
-			end)
+			local ok = pcall(function() WindUI:SetTheme({ Accent = c }) end)
+			if not ok then pcall(function() Window:SetTheme({ Accent = c }) end) end
 		end,
 	})
 end
@@ -2552,7 +2645,6 @@ if espTab then
 	})
 end
 
--- AUTO QUEUE TAB
 reg("queueOn", function(v)
 	queueOn = v
 	if v then
@@ -2824,7 +2916,7 @@ task.spawn(function()
 	end
 end)
 
-local voidTab = newTab("Void Farm", "skull")
+local voidTab = newTab("Void Farm", "zap")
 
 if voidTab then
 	voidTab:Section({ Title = "Auto Lost Streak" })
@@ -2865,22 +2957,18 @@ if voidTab then
 
 	voidTab:Section({ Title = "Trigger" })
 
-	local elStreakAttr = voidTab:Dropdown({
+	CFG.lostStreakAttr.el = voidTab:Dropdown({
 		Title = "Streak Attribute",
 		Value = "LostStreak",
 		Values = detectStreakAttrs(),
 		Callback = function(v) setCfg("lostStreakAttr", v) end,
 	})
-	CFG.lostStreakAttr.el = elStreakAttr
 
-	local streakInput = nil
-	pcall(function()
-		streakInput = voidTab:Input({
-			Title = "Custom Attribute Name (optional)",
-			Value = "",
-			Placeholder = "e.g. LostStreak",
-		})
-	end)
+	local streakInput = voidTab:Input == nil and nil or voidTab:Input({
+		Title = "Custom Attribute Name (optional)",
+		Value = "",
+		Placeholder = "e.g. LostStreak",
+	})
 
 	if streakInput then
 		voidTab:Button({
@@ -2930,7 +3018,8 @@ if voidTab then
 	voidTab:Button({
 		Title = "Refresh Attribute List",
 		Callback = function()
-			pcall(function() elStreakAttr:Refresh(detectStreakAttrs()) end)
+			local list = detectStreakAttrs()
+			pcall(function() CFG.lostStreakAttr.el:Refresh(list) end)
 		end,
 	})
 
@@ -3114,14 +3203,11 @@ local cfgTab = newTab("Config", "save")
 if cfgTab then
 	cfgTab:Section({ Title = "Create" })
 
-	local inputOk = pcall(function()
-		nameInput = cfgTab:Input({
-			Title = "Config Name",
-			Value = "",
-			Placeholder = "type a name…",
-		})
-	end)
-	if not inputOk then nameInput = nil end
+	nameInput = cfgTab:Input({
+		Title = "Config Name",
+		Value = "",
+		Placeholder = "type a name…",
+	})
 
 	local function readName()
 		if not nameInput then return nil end
@@ -3324,11 +3410,9 @@ getgenv().Knxy_Unload = function()
 	pcall(function() applyFullbright(false) end)
 	pcall(function() restoreAbilityCooldowns() end)
 
-	if WindUI.Destroy then
-		pcall(function() WindUI:Destroy() end)
-	else
-		pcall(function() Window:Destroy() end)
-	end
+	pcall(function()
+		if WindUI.Destroy then WindUI:Destroy() else Window:Destroy() end
+	end)
 	getgenv().mvsd_loaded = nil
 	getgenv().Knxy_Unload = nil
 end
